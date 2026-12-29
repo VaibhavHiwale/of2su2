@@ -1,0 +1,40 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class polyBoundaryMesh;
+    object boundary;
+}
+5
+(
+    motorBike_fr-wh-brake-disk%35
+    {
+        type wall;
+        nFaces 1;
+        startFace 10;
+    }
+    motorBike_fr-wh-brake-disk-shadow%83
+    {
+        type wall;
+        nFaces 1;
+        startFace 11;
+    }
+    motorBike_fr-wh-brake-disk:012%12
+    {
+        type wall;
+        nFaces 2;
+        startFace 12;
+    }
+    motorBike_fr-wh-rim:011%11
+    {
+        type wall;
+        nFaces 2;
+        startFace 14;
+    }
+    cut
+    {
+        type patch;
+        nFaces 32;
+        startFace 16;
+    }
+)

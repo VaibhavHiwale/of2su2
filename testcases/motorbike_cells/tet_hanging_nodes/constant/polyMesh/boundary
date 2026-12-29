@@ -1,0 +1,22 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class polyBoundaryMesh;
+    object boundary;
+}
+2
+(
+    motorBike_rear-body%29
+    {
+        type wall;
+        nFaces 1;
+        startFace 4;
+    }
+    cut
+    {
+        type patch;
+        nFaces 19;
+        startFace 5;
+    }
+)

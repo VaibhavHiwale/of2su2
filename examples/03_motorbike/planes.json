@@ -1,0 +1,4 @@
+[
+ {"name": "section_y0", "axis": "y", "at": 0.0, "box": [[-0.5, 2.0], [-0.02, 1.45]], "title": "motorBike, plane y = 0"},
+ {"name": "zoom_tet_hanging_nodes", "axis": "y", "at": -0.2003, "box": [[1.18, 1.28], [0.69, 0.79]], "title": "Zoom: tetrahedron with 2 hanging nodes, y = -0.2003 m"}
+]

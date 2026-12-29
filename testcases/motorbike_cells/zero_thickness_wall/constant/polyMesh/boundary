@@ -1,0 +1,34 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class polyBoundaryMesh;
+    object boundary;
+}
+4
+(
+    motorBike_fr-mud-guard%33
+    {
+        type wall;
+        nFaces 2;
+        startFace 9;
+    }
+    motorBike_fr-mud-guard-shadow%81
+    {
+        type wall;
+        nFaces 1;
+        startFace 11;
+    }
+    motorBike_fr-wh-tyre%37
+    {
+        type wall;
+        nFaces 3;
+        startFace 12;
+    }
+    cut
+    {
+        type patch;
+        nFaces 26;
+        startFace 15;
+    }
+)

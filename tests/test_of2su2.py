@@ -272,3 +272,68 @@ def test_written_boundary_faces_pass_su2_orientation_check(tmp_path):
             e = own[tuple(sorted(f.tolist()))]; c = X[nodes[e][nodes[e] >= 0]].mean(0)
             a, b, d = X[f]
             assert np.dot(np.cross(b - a, d - a), c - a) > 0, zf.name               # SU2 winding: normal into the element
+
+
+MB = ROOT / "testcases" / "motorbike_cells"      # cells cut from the OpenFOAM motorBike tutorial mesh (extract.py)
+
+
+def _mb(name, tmp_path):
+    rep = P.convert(MB / name, tmp_path / f"{name}.su2", nproc=1, log=lambda *a: None)
+    return rep, rep["parts"]["all"], rep["parts"]["all"]["su2_orientation"]
+
+
+def test_motorbike_tet_with_hanging_nodes_gets_valid_split(tmp_path):
+    """Tet with 2 hanging nodes off its edges (tri + 2 quads + pentagon): no valid centre point while its quads stay
+    quads → its quads and pentagon are split jointly, the 2 native hexes behind the quads are centre-split."""
+    rep, part, o = _mb("tet_hanging_nodes", tmp_path)
+    assert rep["kernel_repaired_by_quad_split"] == 1 and rep["native_cells_split_for_neighbour"] == 2
+    assert part["n_nonpositive"] == 0 and o["flip"] == 0 and rep["apex_cells_outside_kernel"] == 0
+    assert part["faces_once_not_on_marker_or_reverse"] == 0
+    assert abs(part["sum_volume"] - part["boundary_volume"]) < 1e-12 * max(1.0, abs(part["sum_volume"]))
+
+
+def test_motorbike_wall_polygons_do_not_share_a_triangle(tmp_path):
+    """Two cells whose wall polygons share 3 points: of2su2 must not triangulate both into the same triangle
+    (a zero-thickness wall that is not in the OpenFOAM mesh; SU2 would re-orient one side)."""
+    rep, part, o = _mb("wall_pair_triangulated", tmp_path)
+    assert rep["wall_polygons_refanned"] >= 1 and rep["wall_triangle_pairs_left"] == 0
+    assert part["zero_thickness_wall_pairs"] == 0 and part["faces_once_not_on_marker_or_reverse"] == 0
+    assert o["boundary_tris_flip"] == 0 and o["boundary_quads_flip"] == 0 and part["n_nonpositive"] == 0
+
+
+def test_motorbike_zero_thickness_wall_reported_not_unmatched(tmp_path):
+    """Two wall triangles with the same points in OpenFOAM (zero-thickness wall, shared points): kept, counted as a
+    zero-thickness pair (not 'unmatched'); SU2 re-orients one of the two (one element per boundary face)."""
+    rep, part, o = _mb("zero_thickness_wall", tmp_path)
+    assert rep["openfoam_zero_thickness_wall_pairs"] == 1 and part["zero_thickness_wall_pairs"] == 1
+    assert part["faces_once_not_on_marker_or_reverse"] == 0 and part["n_nonpositive"] == 0
+    assert o["boundary_tris_flip"] == 1 and o["boundary_quads_flip"] == 0
+
+
+@pytest.mark.parametrize("name", ["sharp_edge_hex", "sharp_edge_prism"])
+def test_motorbike_sharp_edge_element_split_for_su2_wall_test(name, tmp_path):
+    """Native element with 2-3 wall faces that SU2 re-orients for every relabelling → split by its own centre point
+    (faces unchanged); SU2 then accepts all wall faces."""
+    rep, part, o = _mb(name, tmp_path)
+    assert rep["wall_elements_split_for_su2"] == 1
+    assert o["boundary_quads_flip"] == 0 and o["boundary_tris_flip"] == 0 and o["flip"] == 0
+    assert part["n_nonpositive"] == 0 and part["faces_once_not_on_marker_or_reverse"] == 0
+
+
+def test_motorbike_wall_face_tested_against_other_element(tmp_path):
+    """SU2 (SetBoundVolume) tests a wall face against the FIRST element in the file that holds all its points: here a
+    hex (written before prisms) holds the 3 points of a prism's wall triangle. Re-read from the written file."""
+    rep, part, o = _mb("wall_face_in_other_element", tmp_path)
+    assert rep["wall_elements_split_for_su2"] == 1
+    chk = P.check_su2(tmp_path / "wall_face_in_other_element.su2")["su2_orientation"]
+    assert chk["boundary_tris_flip"] == 0 and chk["boundary_quads_flip"] == 0 and chk["flip"] == 0
+    assert part["n_nonpositive"] == 0 and part["faces_once_not_on_marker_or_reverse"] == 0
+
+
+def test_motorbike_joint_relabel_of_all_wall_faces(tmp_path):
+    """Hex with several wall faces: relabelling for one face at a time leaves another flipped; one relabel for all
+    wall faces fixes it without splitting."""
+    rep, part, o = _mb("joint_relabel", tmp_path)
+    assert rep["wall_elements_split_for_su2"] == 0
+    chk = P.check_su2(tmp_path / "joint_relabel.su2")["su2_orientation"]
+    assert chk["boundary_quads_flip"] == 0 and chk["boundary_tris_flip"] == 0 and chk["flip"] == 0

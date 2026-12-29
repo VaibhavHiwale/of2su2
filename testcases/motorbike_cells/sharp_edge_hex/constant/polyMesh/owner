@@ -1,0 +1,32 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class labelList;
+    note "nPoints:20 nCells:4 nFaces:21 nInternalFaces:3";
+    object owner;
+}
+21
+(
+0
+0
+0
+0
+0
+0
+3
+2
+1
+1
+1
+1
+1
+2
+2
+2
+2
+3
+3
+3
+3
+)

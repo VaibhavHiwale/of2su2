@@ -1,0 +1,34 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class polyBoundaryMesh;
+    object boundary;
+}
+4
+(
+    motorBike_frt-fairing:001%1
+    {
+        type wall;
+        nFaces 1;
+        startFace 3;
+    }
+    motorBike_windshield%26
+    {
+        type wall;
+        nFaces 1;
+        startFace 4;
+    }
+    motorBike_windshield-shadow%75
+    {
+        type wall;
+        nFaces 1;
+        startFace 5;
+    }
+    cut
+    {
+        type patch;
+        nFaces 15;
+        startFace 6;
+    }
+)

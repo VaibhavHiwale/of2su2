@@ -1,0 +1,15 @@
+read motorBike/constant/polyMesh: 406,277 points, 1,108,598 faces, 72 patches, cellZones []  (0.0 s)
+cells 353,830: hex 308,402, prism 7,455, pyr 1, tet 59, other 37,913  (1.4 s)
+  polygon faces triangulated: 50,312  (0.9 s)
+  polygonal prisms: 4,111 (0 column conflicts)  (0.1 s)
+  MixedOcTree patterns: 18,998 cells (fallback {'no_pattern': 7, 'invalid': 1, 'su2_flip': 0, 'worse_than_centre': 684, 'quad_split': 5, 'face_conflict': 14})  (2.6 s)
+  neighbour check: 1 pattern cells dropped  (0.8 s)
+  wall polygons re-fanned (no triangle shared with another wall face): 17, left 0  (0.4 s)
+  split into elements: 303,256  (5.0 s)
+polygon faces 50,312 (min tri quality 0.054); decomposed cells 37,915 → 136,084 tets + 146,702 pyramids + 20,081 prisms, + 389 hexes, 15,948 added points; MixedOcTree patterns 18,997 cells (fallback: {'no_pattern': 7, 'invalid': 1, 'su2_flip': 0, 'worse_than_centre': 684, 'quad_split': 5, 'face_conflict': 14}, dropped for a neighbour 1); polygonal prisms split without apex 4111 (column conflict 0, invalid 0); cancelled sliver piece pairs 272; centroid outside kernel → kernel apex 815; cells with no strict-kernel apex 0 (repaired by re-triangulating a shared face 126, by a joint quad/polygon split 1, native neighbours split 2); wall polygons re-fanned 17  (11.3 s)
+  SU2 orientation: 11,928 elements relabelled; flip 0 (before 330), distorted 48  (1.8 s)
+  SU2 wall-face test: 10 elements split by their centre point; wall faces SU2 still re-orients 2 (zero-thickness wall pairs in the OpenFOAM mesh: 2)  (4.5 s)
+  valid: YES (non-positive elements 0, unmatched faces 0, zero-thickness wall face pairs 2 (OpenFOAM mesh: 2; SU2 re-orients one face of each))
+  SU2 orthogonality min -8.7° (points < 20°: 4437, < 25°: 5640), CV face AR max 754347244862719, sub-volume ratio max 197614
+  SU2 orientation check (as SU2 v8.5.0 does it): flips 0, distorted 56; boundary quads flips 1, distorted 372; boundary triangles flips 1
+  points < 25°: 4132 added centre points, 1508 original points → try --opt-apex 40 / --opt-vr 1000

@@ -38,7 +38,7 @@ import json
 import re
 import sys
 import time
-from itertools import combinations  # noqa: F401  (kept for small-polygon fallbacks)
+from itertools import combinations, product  # noqa: F401  (combinations kept for small-polygon fallbacks)
 from pathlib import Path
 
 import numpy as np
@@ -1023,6 +1023,14 @@ def _w_pattern(cells):
     return out
 
 
+def _kernel_val(X, c, fp):
+    """Smallest sub-tet volume of cell c split at its centroid (> 0: valid), else at its kernel point."""
+    pcs, _ = _cell_pieces(c, fp)
+    x0 = X[np.unique(np.concatenate([list(q) for q in pcs]))].mean(0)
+    m0 = subtet_min(X, pcs, x0)
+    return m0 if m0 > 0 else apex_kernel(X, pcs, x0)[1]
+
+
 def _w_no_kernel(cells):
     """Cells (centre-point split) that have no valid interior point with the current face pieces."""
     X, fpieces = _S["X"], _S["fpieces"]
@@ -1100,6 +1108,20 @@ def interface_faces(mesh):
         if pinfo.get(name, {}).get("neighbourPatch"):
             out.append(np.arange(st, st + n))
     return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)
+
+
+def zero_thickness_pairs(mesh):
+    """Boundary faces of the OpenFOAM mesh with the same points as another boundary face (zero-thickness walls whose
+    points are shared by both sides; mergeOrSplitBaffles -split cannot separate them when all points lie on the
+    edge of the zero-thickness wall). SU2 holds ONE element per boundary face → it re-orients one face of each pair."""
+    foff, flab = mesh["foff"], mesh["flab"]
+    nint = len(mesh["neighbour"])
+    seen, n = set(), 0
+    for f in range(nint, len(foff) - 1):
+        k = tuple(sorted(flab[foff[f]:foff[f + 1]].tolist()))
+        n += k in seen
+        seen.add(k)
+    return n
 
 
 def conformal_zone_faces(mesh):
@@ -1280,6 +1302,61 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
         apply_fixed()
     stage(f"neighbour check: {n_pat_dropped} pattern cells dropped")
 
+    # two cells whose WALL polygons share 3 points: both triangulations can contain the same triangle → a zero-thickness
+    # wall that is not in the OpenFOAM mesh (SU2 gives a boundary face one element and re-orients the other side).
+    # Re-fan one of the two polygons so that none of its triangles repeats a piece of another face; a fan is kept
+    # only if the cell keeps a valid centre point (best triangle quality among those).
+    tri_f = np.flatnonzero(fsize == 3)
+    ptri = [(f, t) for f, T in fpieces.items() for t in T if len(t) == 3]
+    R = np.vstack([np.sort(flab[foff[tri_f][:, None] + np.arange(3)], 1),
+                   np.sort(np.array([t for _, t in ptri], np.int64).reshape(-1, 3), 1)])
+    Fi = np.concatenate([tri_f, np.array([f for f, _ in ptri], np.int64)])
+    _, inv, cnt = np.unique(R, axis=0, return_inverse=True, return_counts=True)
+    inv = inv.ravel()
+    occ = {}
+    for i in np.flatnonzero(cnt[inv] > 1):
+        occ.setdefault(tuple(R[i].tolist()), []).append(int(Fi[i]))
+    centre_ok = lambda c: types[c] == 0 and c not in prism_ok and c not in pat_cells
+    taken = {}                                                       # triangle → number of faces holding it
+    for r_ in map(tuple, R.tolist()):
+        taken[r_] = taken.get(r_, 0) + 1
+    n_refan = n_zero_thick_left = 0
+    for key, fl_ in occ.items():
+        bnd = [f for f in fl_ if f >= nint]
+        if len({int(own[f]) for f in bnd}) < 2:
+            continue                                                 # no two wall faces of different cells
+        sets = [frozenset(flab[foff[f]:foff[f + 1]].tolist()) for f in bnd]
+        if len(set(sets)) < len(sets):
+            continue                                                 # same points: zero-thickness wall in OpenFOAM
+        done_ = False
+        for f in bnd:
+            if f not in fpieces or f in fixed or not centre_ok(int(own[f])):
+                continue
+            v = flab[foff[f]:foff[f + 1]].tolist(); nv = len(v)
+            mine = {tuple(sorted(t)) for t in fpieces[f]}
+            best = None
+            for k in range(nv):
+                fan = [(v[k], v[(k + i) % nv], v[(k + i + 1) % nv]) for i in range(1, nv - 1)]
+                keys = {tuple(sorted(t)) for t in fan}
+                if any(taken.get(k, 0) - (k in mine) > 0 for k in keys):   # held by another face
+                    continue
+                fp = dict(fpieces); fp[f] = fan
+                if _kernel_val(X, int(own[f]), fp) <= 0:
+                    continue
+                q = min(tri_quality(X[a], X[b], X[c]) for a, b, c in fan)
+                if best is None or q > best[0]:
+                    best = (q, fan, keys)
+            if best is not None:
+                for k in mine:
+                    taken[k] -= 1
+                for k in best[2]:
+                    taken[k] = taken.get(k, 0) + 1
+                fpieces[f] = best[1]; n_refan += 1; done_ = True
+                break
+        n_zero_thick_left += not done_
+    _S["fpieces"] = fpieces
+    stage(f"wall polygons re-fanned (no triangle shared with another wall face): {n_refan}, left {n_zero_thick_left}")
+
     # decompose: pattern cells (serial, cheap) + prism / centre-point cells (parallel). Added points are numbered in
     # cell order exactly as the serial version did.
     _S["fpieces"] = fpieces; _S["prism_ok"] = prism_ok; _S["pprism"] = pprism
@@ -1332,12 +1409,56 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
                         by_cell[cc] = (els, x); infos[cc] = info
                 n_repaired += 1
                 break
+    # still no valid point (e.g. a tet whose edges carry hanging nodes moved off the edge: 4 faces tri+2 quads+pentagon,
+    # motorBike): search the face splits of the cell jointly — every fan of its polygon faces AND either diagonal of its
+    # quads. A native neighbour behind a split quad is then split by its own centre point (its other faces unchanged).
+    # Kept only if every affected cell has a valid point; fewest converted native cells first, then the best volume.
+    # (Face split variant chosen for both neighbours: SMESH SplitVolumes; quad diagonal: OpenFOAM tetDecomposer.)
+    n_repaired_quad, conv = 0, []
+    for c in [c for c in by_cell if infos[c].get("neg")]:
+        opts, nbr = [], {}
+        for j in range(coff[c], coff[c + 1]):
+            f = int(cfid[j]); nv = int(fsize[f])
+            if nv < 4 or f in fixed:
+                continue
+            c2 = int(nei[f] if own[f] == c else own[f]) if f < nint else None
+            if c2 is not None and c2 not in centre_cells and types[c2] == 0:
+                continue                                             # pattern / polygonal-prism cell: keep its faces
+            v = flab[foff[f]:foff[f + 1]].tolist()
+            var = [fpieces.get(f)] + [[(v[k], v[(k + i) % nv], v[(k + i + 1) % nv]) for i in range(1, nv - 1)]
+                                      for k in range(nv if nv > 4 else 2)]
+            opts.append((f, var)); nbr[f] = c2
+        if not opts or np.prod([len(v) for _, v in opts]) > 5000:
+            continue
+        best = None
+        for combo in product(*[range(len(v)) for _, v in opts]):
+            fp = dict(fpieces); aff = {c}; nconv = 0
+            for (f, var), i in zip(opts, combo):
+                if var[i] is None:
+                    fp.pop(f, None)
+                else:
+                    fp[f] = var[i]
+                if i and nbr[f] is not None and nbr[f] not in aff:
+                    aff.add(nbr[f]); nconv += nbr[f] not in centre_cells
+            val = min(_kernel_val(X, cc, fp) for cc in aff)
+            if val > 0 and (best is None or (nconv, -val) < (best[0], -best[1])):
+                best = (nconv, val, fp, aff)
+        if best is None:
+            continue
+        fpieces.clear(); fpieces.update(best[2]); _S["fpieces"] = fpieces
+        for cc in best[3]:
+            if cc not in centre_cells:
+                types[cc] = 0; conv.append(cc); centre_cells.add(cc)
+            (_, els, x, info), = _w_decompose([cc])
+            by_cell[cc] = (els, x); infos[cc] = info
+        n_repaired_quad += 1
     for c, info in infos.items():
         for k in ("neg", "cancel", "fallback", "pp_split", "pp_invalid", "su2_flip_cells"):
             cnt[k] += info.get(k, 0)
         if "mv" in info:
             cnt["min_sub"] = min(cnt["min_sub"], info["mv"])
     APX = -3                                                         # apex placeholder from the workers
+    other = np.concatenate([other, np.array(conv, np.int64)])
     for c in other:
         c = int(c)
         if c in pat_cells:
@@ -1365,7 +1486,9 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
         f"(fallback: {pat_why}, dropped for a neighbour {n_pat_dropped}); polygonal prisms split without apex {n_pp_split} (column conflict "
         f"{len(pp_conflict)}, invalid {n_pp_invalid}); "
         f"cancelled sliver piece pairs {n_cancel}; centroid outside kernel → kernel apex {n_fallback}; "
-        f"cells with no strict-kernel apex {n_neg_cells} (repaired by re-triangulating a shared face {n_repaired})  "
+        f"cells with no strict-kernel apex {n_neg_cells} (repaired by re-triangulating a shared face {n_repaired}, "
+        f"by a joint quad/polygon split {n_repaired_quad}, native neighbours split {len(conv)}); "
+        f"wall polygons re-fanned {n_refan}  "
         f"({time.time() - t0:.1f} s)")
     # element arrays (native first, then decomposition); keep source cell of every element
     el_type, el_nodes, el_cell = [], [], []
@@ -1399,7 +1522,7 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
                       "tri_interface_faces": int(len(iface)), "tri_interface_cells": int(len(forced)),
                       "polygon_min_tri_quality": float(minq), "apex": apex,
                       "cancelled_sliver_pairs": int(n_cancel),
-                      "apex_cells_outside_kernel": int(n_neg_cells), "centroid_to_kernel_fallback": int(n_fallback), "kernel_repaired_by_face_retriangulation": int(n_repaired),
+                      "apex_cells_outside_kernel": int(n_neg_cells), "centroid_to_kernel_fallback": int(n_fallback), "kernel_repaired_by_face_retriangulation": int(n_repaired), "kernel_repaired_by_quad_split": int(n_repaired_quad), "native_cells_split_for_neighbour": int(len(conv)), "wall_polygons_refanned": int(n_refan), "wall_triangle_pairs_left": int(n_zero_thick_left),
                       "centre_cells_su2_flip": int(cnt["su2_flip_cells"]),
                       "polygonal_prisms_split": int(n_pp_split), "polygonal_prism_column_conflicts": int(len(pp_conflict)),
                       "polygonal_prisms_invalid_split": int(n_pp_invalid),
@@ -1435,12 +1558,17 @@ def check(res, sel=None, bsel=None, extra_markers=None):
     F, _ = element_faces(nodes, types)
     key = np.sort(F, axis=1)
     u, cnt = np.unique(key, axis=0, return_counts=True)
-    bkey = np.unique(np.sort(bfaces, axis=1), axis=0)
-    once = u[cnt == 1]
-    # faces used once must be exactly the marker faces
-    allk = np.vstack([once, bkey])
-    _, c2 = np.unique(allk, axis=0, return_counts=True)
-    unmatched = int((c2 == 1).sum())
+    bkey, bcnt = np.unique(np.sort(bfaces, axis=1), axis=0, return_counts=True)
+    # every element face: used once and on one marker face (boundary), twice and on no marker (internal), or twice
+    # and on two marker faces (zero-thickness wall from OpenFOAM: two boundary faces with the same points)
+    allk = np.vstack([u, bkey])
+    _, inv = np.unique(allk, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    ne = np.zeros(inv.max() + 1, int); nb = np.zeros_like(ne)
+    np.add.at(ne, inv[:len(u)], cnt); np.add.at(nb, inv[len(u):], bcnt)
+    ok = ((ne == 1) & (nb == 1)) | ((ne == 2) & (nb == 0)) | ((ne == 2) & (nb == 2))
+    unmatched = int((~ok & (ne <= 2)).sum())
+    n_zero_thick = int(((ne == 2) & (nb == 2)).sum())
     # domain volume from the marker faces (divergence theorem, outward)
     vb = 0.0
     for f in bfaces:
@@ -1452,7 +1580,7 @@ def check(res, sel=None, bsel=None, extra_markers=None):
     return {"elements": int(len(types)), "min_volume": float(vol.min()), "n_nonpositive": int((vol <= 0).sum()),
             "sum_volume": float(vol.sum()), "boundary_volume": float(vb),
             "faces_used_more_than_twice": int((cnt > 2).sum()), "faces_once_not_on_marker_or_reverse": unmatched,
-            "boundary_faces": int(len(bfaces))}
+            "zero_thickness_wall_pairs": n_zero_thick, "boundary_faces": int(len(bfaces))}
 
 
 # ================================================================================================= dual-mesh quality
@@ -1648,7 +1776,8 @@ def su2_boundary_flips(X, nodes, types, bfaces):
     q = np.flatnonzero(bfaces[:, 3] >= 0)
     out = {"quads": int(len(q)), "flip": 0, "distorted": 0, "_faces": np.zeros((0, 4), np.int64),
            "_elems": np.zeros(0, np.int64), "tris": int(len(tri)), "tri_flip": 0,
-           "_tri_faces": np.zeros((0, 3), np.int64), "_tri_elems": np.zeros(0, np.int64), "unmatched": 0}
+           "_tri_faces": np.zeros((0, 3), np.int64), "_tri_elems": np.zeros(0, np.int64), "unmatched": 0,
+           "_owners": np.zeros(0, np.int64), "_tri_owners": np.zeros(0, np.int64)}
     if not len(q) and not len(tri):
         return out
     Q = bfaces[q][:, ::-1]                                           # SU2 winding (writer reverses)
@@ -1673,11 +1802,32 @@ def su2_boundary_flips(X, nodes, types, bfaces):
                 i += 1
         return el
 
+    # SU2 (CPhysicalGeometry::SetBoundVolume) does NOT take the element whose face it is: it takes the FIRST element
+    # (element order) around face node 0 that CONTAINS all face nodes. Usually the same element; it differs where
+    # another element holds all points of the face, e.g. a hex holding the 3 points of a wall triangle of its
+    # neighbour (motorBike), or the other side of a zero-thickness wall.
+    rows = np.repeat(cand, (nodes[cand] >= 0).sum(1)); pts = nodes[cand][nodes[cand] >= 0]
+    o_ = np.lexsort((rows, pts)); pts, rows = pts[o_], rows[o_]
+    start = np.searchsorted(pts, np.arange(len(X) + 1))
+
+    def su2_element(faces, owner):
+        el = owner.copy()
+        for r, f in enumerate(faces.tolist()):
+            if owner[r] < 0:
+                continue
+            fs = set(f)
+            for c in rows[start[f[0]]:start[f[0] + 1]]:
+                if fs <= set(nodes[c].tolist()):
+                    el[r] = c; break
+        return el
+
     def ref_point(E, faces):
         return np.array([next(v for v in e if v >= 0 and v not in set(f)) for e, f in zip(E.tolist(), faces.tolist())])
 
+    out["foreign"] = 0
     if len(q):
-        el = match(Q, 4); ok = el >= 0
+        own_ = match(Q, 4); ok = own_ >= 0
+        el = su2_element(Q, own_); out["foreign"] += int((el != own_).sum())
         E = nodes[el[ok]]; Qo = Q[ok]; ref = ref_point(E, Qo)
         fail = np.zeros(len(Qo), int)
         for a, b, c in ((0, 1, 2), (1, 2, 3), (2, 3, 0), (3, 0, 1)):
@@ -1685,14 +1835,15 @@ def su2_boundary_flips(X, nodes, types, bfaces):
             fail += np.einsum("ij,ij->i", np.cross(X[Qo[:, b]] - A, X[Qo[:, c]] - A), X[ref] - A) < 0
         bad = fail >= 3
         out.update(unmatched=int((~ok).sum()), flip=int(bad.sum()), distorted=int((fail == 2).sum()),
-                   _faces=Qo[bad], _elems=el[ok][bad])
+                   _faces=Qo[bad], _elems=el[ok][bad], _q_all=Qo, _q_el=el[ok], _owners=own_[ok][bad])
     if len(tri):
-        el = match(T3, 3); ok = el >= 0
+        own_ = match(T3, 3); ok = own_ >= 0
+        el = su2_element(T3, own_); out["foreign"] += int((el != own_).sum())
         E = nodes[el[ok]]; To = T3[ok]; ref = ref_point(E, To)
         A = X[To[:, 0]]
         bad = np.einsum("ij,ij->i", np.cross(X[To[:, 1]] - A, X[To[:, 2]] - A), X[ref] - A) < 0
         out.update(unmatched=out["unmatched"] + int((~ok).sum()), tri_flip=int(bad.sum()),
-                   _tri_faces=To[bad], _tri_elems=el[ok][bad])
+                   _tri_faces=To[bad], _tri_elems=el[ok][bad], _t_all=To, _t_el=el[ok], _tri_owners=own_[ok][bad])
     return out
 
 
@@ -1714,23 +1865,102 @@ def su2_fix_boundary_flips(X, nodes, types, bfaces):
     (SU2 v8.5.0 Check_BoundElem_Orientation :4147-4250)"""
     r = su2_boundary_flips(X, nodes, types, bfaces)
     fixed = 0
-    todo = [(f, e, 2) for f, e in zip(r["_faces"], r["_elems"])] + \
-           [(f, e, 0) for f, e in zip(r["_tri_faces"], r["_tri_elems"])]     # accepted fail count: quad <= 2, tri 0
-    for f, e, accept in todo:
-        t = int(types[e]); k = NODES[t]; cur = nodes[e, :k].copy(); fs = set(f.tolist())
+    walls = {}                                                       # element → all its wall faces (SU2 winding)
+    for F_, E_ in ((r.get("_q_all"), r.get("_q_el")), (r.get("_t_all"), r.get("_t_el"))):
+        if F_ is not None:
+            for f, e in zip(F_, E_):
+                walls.setdefault(int(e), []).append(f)
+    todo = sorted({int(e) for e in r["_elems"]} | {int(e) for e in r["_tri_elems"]})
+
+    def n_fail(cand, wl):                                            # wall faces SU2 would flip (quad: >= 3 of 4 tets)
+        return sum(_face_fail(X, f, next(v for v in cand if v not in set(f.tolist()))) > (2 if len(f) == 4 else 0)
+                   for f in wl)
+    # one relabelling for ALL wall faces of the element (an element at a sharp edge has 2-3): fixing one face at a
+    # time can flip another one of the same element
+    for e in todo:
+        t = int(types[e]); k = NODES[t]; cur = nodes[e, :k].copy(); wl = walls[e]
         base_neg = su2_neg_tests(X, cur[None], t)[0]
-        best = None
+        best = (n_fail(cur, wl), cur)
         for p in SU2_RELABELS[t]:
             cand = cur[list(p)]
             if su2_neg_tests(X, cand[None], t)[0] > base_neg:
                 continue
-            fail = _face_fail(X, f, next(v for v in cand if v not in fs))
-            if fail <= accept and (best is None or fail < best[0]):
-                best = (fail, cand)
-        if best is not None:
+            nf = n_fail(cand, wl)
+            if nf < best[0]:
+                best = (nf, cand)
+                if nf == 0:
+                    break
+        if best[1] is not cur:
             nodes[e, :k] = best[1]; fixed += 1
     r2 = su2_boundary_flips(X, nodes, types, bfaces)
     return fixed, r2
+
+
+def written_order(res):
+    """Elements in the order write_su2 writes them (by type: tet, hex, prism, pyramid; stable). SU2 picks a boundary
+    face's element by element order, so every SU2 emulation must see this order."""
+    rank = {VTK_TET: 0, VTK_HEX: 1, VTK_PRISM: 2, VTK_PYR: 3}
+    o = np.argsort(np.vectorize(rank.get)(res["types"]), kind="stable")
+    for k in ("types", "nodes", "cell"):
+        res[k] = res[k][o]
+
+
+def su2_split_wall_elements(res):
+    """Elements whose wall faces SU2 would re-orient with EVERY relabelling (sharp edges: 2-3 wall faces on one
+    element) → split by their own centre point: one pyramid per quad face, one tet per triangle face. The element's
+    faces stay as they are (neighbours unchanged); SU2's reference point for each wall face is then the centre point.
+    Kept only if every new element is strictly valid, SU2 flips none, and SU2 accepts all its wall faces.
+    Zero-thickness wall pairs (two marker faces with the same points) are left: SU2 cannot hold both sides.
+    Modifies res in place; returns (number split, wall faces still re-oriented by SU2)."""
+    written_order(res)                                               # SU2's wall-face element = first in FILE order
+    X, nodes, types, bf = res["X"], res["nodes"], res["types"], res["bfaces"]
+    su2_fix_boundary_flips(X, nodes, types, bf)
+    r = su2_boundary_flips(X, nodes, types, bf)
+    big = np.iinfo(np.int64).max
+    B = np.sort(np.where(bf >= 0, bf, big), 1)
+    _, inv, cnt = np.unique(B, axis=0, return_inverse=True, return_counts=True)
+    two = set(map(tuple, B[cnt[inv.ravel()] > 1].tolist()))
+    key = lambda f: tuple(sorted(f.tolist()) + [big] * (4 - len(f)))
+    bkeys = set(map(tuple, B.tolist()))
+    # the element to split: the face's own element. Where SU2 tests the face against ANOTHER element (one written
+    # earlier that holds all face points), splitting the owner puts a tet (written first) on the face → SU2 takes it.
+    todo = sorted({int(o) for f, o in zip(r["_faces"], r["_owners"]) if key(f) not in two} |
+                  {int(o) for f, o in zip(r["_tri_faces"], r["_tri_owners"]) if key(f) not in two})
+    newX, new_el, n_split = [], [], 0
+    nX = len(X)
+    for e in todo:
+        t = int(types[e]); cn = nodes[e, :NODES[t]]
+        pieces = [tuple(cn[[i for i in f if i >= 0]].tolist()) for f in FACES[t]]
+        x0 = X[cn].mean(0)
+        for x in (x0, apex_kernel(X, pieces, x0)[0]):
+            Xa = np.vstack([X, x[None]]); a = len(X)
+            E = np.full((len(pieces), 8), -1, np.int64); T = np.zeros(len(pieces), int)
+            for i, p in enumerate(pieces):
+                q = list(p[::-1]) + [a]                              # outward face → inward base + centre point
+                E[i, :len(q)] = q; T[i] = VTK_TET if len(p) == 3 else VTK_PYR
+            if element_min_subvol(Xa, E, T).min() <= 0 or su2_flip_distorted(Xa, E, T, relabel=False)[0].any():
+                continue
+            wl = [np.array(p[::-1]) for p in pieces if key(np.array(p)) in bkeys]   # its wall faces, SU2 winding
+            if any(_face_fail(Xa, f, a) > (2 if len(f) == 4 else 0) for f in wl):
+                continue
+            E[:, :5][E[:, :5] == a] = nX + len(newX)
+            newX.append(x); new_el.append((e, E, T)); n_split += 1
+            break
+    if new_el:
+        X2 = np.vstack([X, np.array(newX)])
+        keep = np.ones(len(types), bool)
+        for e, _, _ in new_el:
+            keep[e] = False
+        add_n = np.vstack([E for _, E, _ in new_el]); add_t = np.concatenate([T for _, _, T in new_el])
+        add_c = np.concatenate([np.full(len(T), res["cell"][e]) for e, _, T in new_el])
+        res["X"] = X2
+        res["nodes"] = np.vstack([nodes[keep], add_n]); res["types"] = np.concatenate([types[keep], add_t])
+        res["cell"] = np.concatenate([res["cell"][keep], add_c])
+    written_order(res)
+    su2_fix_boundary_flips(res["X"], res["nodes"], res["types"], bf)
+    r2 = su2_boundary_flips(res["X"], res["nodes"], res["types"], bf)
+    left = int(r2["flip"] + r2["tri_flip"])
+    return n_split, left
 
 
 def element_min_subvol(X, conn, types):
@@ -2174,6 +2404,13 @@ def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=
     orient = su2_relabel(res["X"], res["nodes"], res["types"])           # SU2's own orientation tests (no flips)
     log(f"  SU2 orientation: {orient['relabelled']:,} elements relabelled; flip {orient['flip']} "
         f"(before {orient['flip_before']}), distorted {orient['distorted']:,}  ({time.time() - t1:.1f} s)")
+    t1 = time.time()
+    n_split, n_left = su2_split_wall_elements(res)
+    report["wall_elements_split_for_su2"] = n_split
+    report["openfoam_zero_thickness_wall_pairs"] = zero_thickness_pairs(mesh)
+    log(f"  SU2 wall-face test: {n_split} elements split by their centre point; wall faces SU2 still re-orients "
+        f"{n_left} (zero-thickness wall pairs in the OpenFOAM mesh: {report['openfoam_zero_thickness_wall_pairs']})"
+        f"  ({time.time() - t1:.1f} s)")
     info = mesh_info(mesh, res, multizone, n_conf=n_conf if not single_zone else 0)
     if res["stats"].get("tri_interface_faces"):
         info.setdefault("modified", []).append(
@@ -2197,7 +2434,7 @@ def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=
             fl, di = su2_flip_distorted(X, nodes_z, types_z, relabel=False)
             zo = {"flip": int(fl.sum()), "distorted": int(di.sum()), "boundary_quads_flip": bq["flip"],
                   "boundary_quads_distorted": bq["distorted"], "boundary_tris_flip": bq["tri_flip"],
-                  "boundary_faces_fixed_by_relabel": nfix}
+                  "boundary_elements_relabelled": nfix}
             npts = write_su2(None, X, types_z, nodes_z, z["bfaces"], z["bpatch"], names,
                              zone_header=f"IZONE= {iz + 1}\n" if multizone else None, fh=fh)
             sub = {"X": X, "types": types_z, "nodes": nodes_z, "bfaces": z["bfaces"]}
@@ -2311,7 +2548,10 @@ def _summary(rep):
         valid = part.get("n_nonpositive", 1) == 0 and part.get("faces_used_more_than_twice", 0) == 0 and \
             part.get("faces_once_not_on_marker_or_reverse", 0) == 0
         lines.append(f"  valid: {'YES' if valid else 'NO'} (non-positive elements {part.get('n_nonpositive')}, "
-                     f"unmatched faces {part.get('faces_once_not_on_marker_or_reverse', '-')})")
+                     f"unmatched faces {part.get('faces_once_not_on_marker_or_reverse', '-')}"
+                     + (f", zero-thickness wall face pairs {part['zero_thickness_wall_pairs']} (OpenFOAM mesh: "
+                        f"{rep.get('openfoam_zero_thickness_wall_pairs', '-')}; SU2 re-orients one face of each)"
+                        if part.get("zero_thickness_wall_pairs") else "") + ")")
         sq = part.get("su2_quality", {})
         if sq:
             lines.append(f"  SU2 orthogonality min {sq['orth_min_deg']:.1f}° (points < 20°: {sq['points_orth_lt_20']}, "

@@ -4,8 +4,9 @@
 |---|---|
 | [01_snappy_mesh](01_snappy_mesh/) | convert a snappyHexMesh mesh, check it with SU2 |
 | [02_mrf_rotor](02_mrf_rotor/) | rotor in an MRF zone → two SU2 zones with an interface |
+| [03_motorbike](03_motorbike/) | OpenFOAM's motorBike tutorial mesh, unchanged → SU2 (needs OpenFOAM to build it) |
 
-The meshes are included ([meshes/blade_box](meshes/blade_box/)); no OpenFOAM needed. SU2 steps tested with SU2 v8.5.0.
+Examples 1–2: meshes included ([meshes/blade_box](meshes/blade_box/)), no OpenFOAM needed. SU2 steps tested with SU2 v8.5.0.
 
 ![workflow](workflow.png)
 

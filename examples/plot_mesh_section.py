@@ -3,6 +3,7 @@
 
 usage:
   python3 plot_mesh_section.py blade   <case> <out.png>     section y = 0.50 m through the blade (cells near the blade)
+  python3 plot_mesh_section.py planes  <case> <outdir> <planes.json>   any planes, OpenFOAM | SU2 (see planes())
   python3 plot_mesh_section.py iface   <case> <out.png>     MRF interface surface (patch AMI1, two-zone mesh), unrolled:
                                                             OpenFOAM | SU2 | SU2 --tri-interface
 Each cell / element is cut by the plane and drawn as its intersection polygon. Needs numpy + matplotlib.
@@ -102,10 +103,64 @@ def element_legend(fig, extra=(), y=0.005):
                fontsize=8.5, bbox_to_anchor=(0.5, y))
 
 
+def planes(mesh, outdir, spec, nproc):
+    """spec: JSON list of {"name", "axis": "x|y|z", "at", "box": [[u0, u1], [v0, v1]], "title"} → one figure per plane,
+    OpenFOAM | SU2; SU2 elements at points with SU2 orthogonality < 20° outlined red."""
+    import json
+    res = o2s.convert_mesh(mesh, nproc=nproc, log=lambda *_: None)
+    o2s.su2_relabel(res["X"], res["nodes"], res["types"]); o2s.su2_split_wall_elements(res)
+    q = o2s.su2_quality(res["X"], res["nodes"], res["types"], res["bfaces"], res["bpatch"])
+    badp = np.flatnonzero(q["orth"] < 20.0)
+    bad_el = np.zeros(len(res["types"]), bool)
+    bad_el[np.flatnonzero(np.isin(res["nodes"], badp).any(1))] = True
+    print(f"converted: {len(res['types']):,} elements; points with SU2 orthogonality < 20°: {len(badp):,}", flush=True)
+    for s in json.load(open(spec)):
+        axis = "xyz".index(s["axis"]); other = [i for i in range(3) if i != axis]; box = tuple(map(tuple, s["box"]))
+        lab = tuple("xyz"[i] for i in other)
+        pf = openfoam_polys(mesh, axis, s["at"], other, box)
+        ps = su2_polys(res, axis, s["at"], other, box)
+        X, T, N = res["X"], res["types"], res["nodes"]
+        badpolys = []
+        for e in np.flatnonzero(bad_el):
+            t = int(T[e]); P = X[N[e, :o2s.NODES[t]]]
+            if not (P[:, axis].min() < s["at"] < P[:, axis].max()) or not inside(P[:, other], box):
+                continue
+            fl = [[i for i in f if i >= 0] for f in o2s.FACES[t]]
+            edges = {(min(f[k], f[(k + 1) % len(f)]), max(f[k], f[(k + 1) % len(f)])) for f in fl for k in range(len(f))}
+            poly = cut_polygon(P, edges, axis, s["at"], other)
+            if poly is not None:
+                badpolys.append(poly)
+        w = box[0][1] - box[0][0]; h = box[1][1] - box[1][0]
+        fig, axs = plt.subplots(1, 2, figsize=(12.5, max(3.2, 6.0 * h / w + 1.3)), facecolor="white")
+        lw = 0.3 if len(ps) < 4000 else 0.15
+        draw(axs[0], pf, ["white" if t > 0 else NOT_SU2 for _, t, _ in pf], lw=lw)
+        draw(axs[1], ps, [COLOR[t] for _, t, _ in ps], lw=lw)
+        if badpolys:
+            axs[1].add_collection(PolyCollection(badpolys, facecolors="none", edgecolors="#e00000", linewidths=1.0))
+        n_not = sum(1 for _, t, _ in pf if t == 0)
+        axs[0].set_title(f"OpenFOAM (snappyHexMesh): {n_not:,} of {len(pf):,} cells in view not readable by SU2",
+                         loc="left", fontsize=9)
+        axs[1].set_title(f"SU2 (of2su2): {len(ps):,} elements in view; red: SU2 orthogonality < 20° ({len(badpolys)})",
+                         loc="left", fontsize=9)
+        for ax in axs:
+            frame(ax, box, lab)
+        element_legend(fig, extra=((plt.Rectangle((0, 0), 1, 1, fc="white", ec=INK, lw=0.4), "OpenFOAM cell readable by SU2"),
+                                   (plt.Rectangle((0, 0), 1, 1, fc=NOT_SU2, ec=INK, lw=0.4), "OpenFOAM cell not readable by SU2"),
+                                   (plt.Rectangle((0, 0), 1, 1, fc="none", ec="#e00000", lw=1.0), "orthogonality < 20°")))
+        fig.suptitle(f"{s['title']}  —  OpenFOAM {mesh['ncells_total']:,} cells → SU2 {len(T):,} elements",
+                     fontsize=10, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0.08, 1, 0.94))
+        p = os.path.join(outdir, s["name"] + ".png"); fig.savefig(p, dpi=140); plt.close(fig)
+        print("written", p, flush=True)
+
+
 def main():
     mode, case, out = sys.argv[1:4]
     mesh = o2s.read_polymesh(case); mesh["path"] = os.path.join(case, "constant", "polyMesh")
-    nproc = 8
+    nproc = int(os.environ.get("OF2SU2_NPROC", "8"))
+    if mode == "planes":
+        mesh["ncells_total"] = int(max(mesh["owner"].max(), mesh["neighbour"].max()) + 1)
+        return planes(mesh, out, sys.argv[4], nproc)
     if mode == "blade":
         axis, val, other, box, lab = 1, 0.50, [0, 2], ((-0.16, 0.16), (-0.075, 0.075)), ("x", "z")
         res = o2s.convert_mesh(mesh, nproc=nproc, log=lambda *_: None)

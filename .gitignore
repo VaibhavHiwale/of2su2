@@ -11,6 +11,8 @@ testcases/**/postProcessing/
 testcases/**/processor*/
 # the rotor cut cannot be regenerated → tracked
 !testcases/rotor_cut/constant/polyMesh/
+# cells cut from the motorBike tutorial mesh (extract.py; needs the full mesh) → tracked
+!testcases/motorbike_cells/*/constant/polyMesh/
 dist/
 build/
 *.egg-info/
@@ -26,3 +28,5 @@ examples/**/su2/*.json
 examples/**/*.su2.json
 examples/**/*.su2.info.json
 examples/**/restart*
+# example 3 rebuilds the OpenFOAM tutorial mesh (too big to track)
+examples/03_motorbike/motorBike/

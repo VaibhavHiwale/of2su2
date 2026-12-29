@@ -1,0 +1,28 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class polyBoundaryMesh;
+    object boundary;
+}
+3
+(
+    motorBike_fairing-inner-plate%51
+    {
+        type wall;
+        nFaces 4;
+        startFace 4;
+    }
+    motorBike_frt-fairing:001%1
+    {
+        type wall;
+        nFaces 1;
+        startFace 8;
+    }
+    cut
+    {
+        type patch;
+        nFaces 16;
+        startFace 9;
+    }
+)
