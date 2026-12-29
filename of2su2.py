@@ -1640,49 +1640,83 @@ def su2_relabel(X, nodes, types):
 
 
 def su2_boundary_flips(X, nodes, types, bfaces):
-    """SU2's boundary-quad test (Check_BoundElem_Orientation): for each boundary quad, find its element, take the first
-    element node not on the face as reference point, count failing tets; >= 3 → SU2 flips, == 2 → 'distorted'.
-    bfaces in SU2 winding (as written: reversed OpenFOAM order)."""
+    """SU2's boundary-element test (Check_BoundElem_Orientation): for each boundary face, find its element and take the
+    FIRST element node not on the face as reference point. Triangle: SU2 flips it when the tet (face, reference) is
+    negative. Quad: 4 tets, >= 3 negative → SU2 flips, == 2 → 'distorted'.
+    bfaces in OpenFOAM order (the writer reverses them; tests use SU2 winding)."""
+    tri = np.flatnonzero(bfaces[:, 3] < 0)
     q = np.flatnonzero(bfaces[:, 3] >= 0)
-    if not len(q):
-        return {"quads": 0, "flip": 0, "distorted": 0}
+    out = {"quads": int(len(q)), "flip": 0, "distorted": 0, "_faces": np.zeros((0, 4), np.int64),
+           "_elems": np.zeros(0, np.int64), "tris": int(len(tri)), "tri_flip": 0,
+           "_tri_faces": np.zeros((0, 3), np.int64), "_tri_elems": np.zeros(0, np.int64), "unmatched": 0}
+    if not len(q) and not len(tri):
+        return out
     Q = bfaces[q][:, ::-1]                                           # SU2 winding (writer reverses)
-    onb = np.zeros(len(X), bool); onb[Q.ravel()] = True
+    T3 = bfaces[tri, :3][:, ::-1]
+    onb = np.zeros(len(X), bool); onb[Q.ravel()] = True; onb[T3.ravel()] = True
     cand = np.flatnonzero((onb[np.maximum(nodes, 0)] & (nodes >= 0)).any(1))
     F, fo = element_faces(nodes[cand], types[cand])
-    m = F[:, 3] >= 0
-    key = lambda A: np.sort(A, 1)
-    Fk = key(F[m]); Fe = cand[fo[m]]
-    o = np.lexsort(Fk.T[::-1]); Fk, Fe = Fk[o], Fe[o]
-    Qk = key(Q); oq = np.lexsort(Qk.T[::-1]); Qs = Qk[oq]
-    j = np.searchsorted(Fk[:, 0], Qs[:, 0])
-    el = np.full(len(Q), -1)
-    for r in range(len(Qs)):                                         # few candidates per first-node → short scan
-        k = j[r]
-        while k < len(Fk) and Fk[k, 0] == Qs[r, 0]:
-            if (Fk[k] == Qs[r]).all():
-                el[oq[r]] = Fe[k]; break
-            k += 1
-    ok = el >= 0
-    E = nodes[el[ok]]; Qo = Q[ok]
-    ref = np.array([next(v for v in e if v >= 0 and v not in set(f)) for e, f in zip(E.tolist(), Qo.tolist())])
-    fail = np.zeros(len(Qo), int)
-    for a, b, c in ((0, 1, 2), (1, 2, 3), (2, 3, 0), (3, 0, 1)):
-        A = X[Qo[:, a]]
-        fail += np.einsum("ij,ij->i", np.cross(X[Qo[:, b]] - A, X[Qo[:, c]] - A), X[ref] - A) < 0
-    bad = fail >= 3
-    return {"quads": int(len(q)), "unmatched": int((~ok).sum()), "flip": int(bad.sum()),
-            "distorted": int((fail == 2).sum()), "_faces": Qo[bad], "_elems": el[ok][bad]}
+
+    def match(faces, k):
+        """element (index into nodes) owning each boundary face with k nodes, -1 if none"""
+        m = (F[:, 3] >= 0) if k == 4 else (F[:, 3] < 0)
+        Fk = np.sort(F[m][:, :k], 1); Fe = cand[fo[m]]
+        o = np.lexsort(Fk.T[::-1]); Fk, Fe = Fk[o], Fe[o]
+        Qk = np.sort(faces, 1); oq = np.lexsort(Qk.T[::-1]); Qs = Qk[oq]
+        j = np.searchsorted(Fk[:, 0], Qs[:, 0])
+        el = np.full(len(faces), -1)
+        for r in range(len(Qs)):                                     # few candidates per first-node → short scan
+            i = j[r]
+            while i < len(Fk) and Fk[i, 0] == Qs[r, 0]:
+                if (Fk[i] == Qs[r]).all():
+                    el[oq[r]] = Fe[i]; break
+                i += 1
+        return el
+
+    def ref_point(E, faces):
+        return np.array([next(v for v in e if v >= 0 and v not in set(f)) for e, f in zip(E.tolist(), faces.tolist())])
+
+    if len(q):
+        el = match(Q, 4); ok = el >= 0
+        E = nodes[el[ok]]; Qo = Q[ok]; ref = ref_point(E, Qo)
+        fail = np.zeros(len(Qo), int)
+        for a, b, c in ((0, 1, 2), (1, 2, 3), (2, 3, 0), (3, 0, 1)):
+            A = X[Qo[:, a]]
+            fail += np.einsum("ij,ij->i", np.cross(X[Qo[:, b]] - A, X[Qo[:, c]] - A), X[ref] - A) < 0
+        bad = fail >= 3
+        out.update(unmatched=int((~ok).sum()), flip=int(bad.sum()), distorted=int((fail == 2).sum()),
+                   _faces=Qo[bad], _elems=el[ok][bad])
+    if len(tri):
+        el = match(T3, 3); ok = el >= 0
+        E = nodes[el[ok]]; To = T3[ok]; ref = ref_point(E, To)
+        A = X[To[:, 0]]
+        bad = np.einsum("ij,ij->i", np.cross(X[To[:, 1]] - A, X[To[:, 2]] - A), X[ref] - A) < 0
+        out.update(unmatched=out["unmatched"] + int((~ok).sum()), tri_flip=int(bad.sum()),
+                   _tri_faces=To[bad], _tri_elems=el[ok][bad])
+    return out
+
+
+def _face_fail(X, f, ref):
+    """number of SU2 test tets of boundary face f (SU2 winding, 3 or 4 nodes) that are negative with reference ref"""
+    combos = ((0, 1, 2),) if len(f) == 3 else ((0, 1, 2), (1, 2, 3), (2, 3, 0), (3, 0, 1))
+    fail = 0
+    for a, b, c in combos:
+        A = X[f[a]]
+        fail += np.dot(np.cross(X[f[b]] - A, X[f[c]] - A), X[ref] - A) < 0
+    return fail
 
 
 def su2_fix_boundary_flips(X, nodes, types, bfaces):
-    """SU2 picks its reference point for a boundary quad as the FIRST node of the adjacent element not on the face.
-    Where SU2 would wrongly flip a (correctly oriented) quad, relabel that element so its first off-face node is one for
-    which SU2's test accepts the correct winding — only among relabellings that keep the element's own SU2 test count at
-    its best. Geometry unchanged. Returns (fixed, remaining). (SU2 v8.5.0 Check_BoundElem_Orientation :4147-4250)"""
+    """SU2 picks its reference point for a boundary face as the FIRST node of the adjacent element not on the face.
+    Where SU2 would wrongly flip a (correctly oriented) triangle or quad, relabel that element so its first off-face node
+    is one for which SU2's test accepts the correct winding — only among relabellings that keep the element's own SU2
+    test count at its best. Geometry unchanged. Returns (fixed, remaining).
+    (SU2 v8.5.0 Check_BoundElem_Orientation :4147-4250)"""
     r = su2_boundary_flips(X, nodes, types, bfaces)
     fixed = 0
-    for f, e in zip(r.get("_faces", []), r.get("_elems", [])):
+    todo = [(f, e, 2) for f, e in zip(r["_faces"], r["_elems"])] + \
+           [(f, e, 0) for f, e in zip(r["_tri_faces"], r["_tri_elems"])]     # accepted fail count: quad <= 2, tri 0
+    for f, e, accept in todo:
         t = int(types[e]); k = NODES[t]; cur = nodes[e, :k].copy(); fs = set(f.tolist())
         base_neg = su2_neg_tests(X, cur[None], t)[0]
         best = None
@@ -1690,12 +1724,8 @@ def su2_fix_boundary_flips(X, nodes, types, bfaces):
             cand = cur[list(p)]
             if su2_neg_tests(X, cand[None], t)[0] > base_neg:
                 continue
-            ref = next(v for v in cand if v not in fs)
-            fail = 0
-            for a, b, c in ((0, 1, 2), (1, 2, 3), (2, 3, 0), (3, 0, 1)):
-                A = X[f[a]]
-                fail += np.dot(np.cross(X[f[b]] - A, X[f[c]] - A), X[ref] - A) < 0
-            if fail <= 2 and (best is None or fail < best[0]):
+            fail = _face_fail(X, f, next(v for v in cand if v not in fs))
+            if fail <= accept and (best is None or fail < best[0]):
                 best = (fail, cand)
         if best is not None:
             nodes[e, :k] = best[1]; fixed += 1
@@ -2166,7 +2196,8 @@ def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=
             res["nodes"][z["sel"]] = nodes_z
             fl, di = su2_flip_distorted(X, nodes_z, types_z, relabel=False)
             zo = {"flip": int(fl.sum()), "distorted": int(di.sum()), "boundary_quads_flip": bq["flip"],
-                  "boundary_quads_distorted": bq["distorted"], "boundary_quads_fixed_by_relabel": nfix}
+                  "boundary_quads_distorted": bq["distorted"], "boundary_tris_flip": bq["tri_flip"],
+                  "boundary_faces_fixed_by_relabel": nfix}
             npts = write_su2(None, X, types_z, nodes_z, z["bfaces"], z["bpatch"], names,
                              zone_header=f"IZONE= {iz + 1}\n" if multizone else None, fh=fh)
             sub = {"X": X, "types": types_z, "nodes": nodes_z, "bfaces": z["bfaces"]}
@@ -2248,9 +2279,11 @@ def check_su2(path, vtk=None):
     fl, di = su2_flip_distorted(X, nodes, types, relabel=False)
     bf_of = bfaces.copy(); qm = bf_of[:, 3] >= 0
     bf_of[qm] = bf_of[qm][:, ::-1]                                       # back to OpenFOAM winding (function expects it)
+    bf_of[~qm, :3] = bf_of[~qm, :3][:, ::-1]                             # triangles too
     bq = su2_boundary_flips(X, nodes, types, bf_of)
     out["su2_orientation"] = {"flip": int(fl.sum()), "distorted": int(di.sum()),
-                              "boundary_quads_flip": bq["flip"], "boundary_quads_distorted": bq["distorted"]}
+                              "boundary_quads_flip": bq["flip"], "boundary_quads_distorted": bq["distorted"],
+                              "boundary_tris_flip": bq["tri_flip"]}
     if vtk:
         Xs, ref = read_su2_vtk(vtk, len(X))
         cmp_ = {}
@@ -2288,7 +2321,7 @@ def _summary(rep):
         if so:
             lines.append(f"  SU2 orientation check (as SU2 v8.5.0 does it): flips {so['flip']}, distorted "
                          f"{so['distorted']:,}; boundary quads flips {so['boundary_quads_flip']}, distorted "
-                         f"{so['boundary_quads_distorted']}")
+                         f"{so['boundary_quads_distorted']}; boundary triangles flips {so.get('boundary_tris_flip', 0)}")
         b = part.get("bad_points")
         if b and b["points"]:
             lines.append(f"  points < {b['threshold_deg']:.0f}°: {b['added_centre_points']} added centre points, "

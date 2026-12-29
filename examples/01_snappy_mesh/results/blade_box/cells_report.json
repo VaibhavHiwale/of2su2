@@ -1,0 +1,220 @@
+{
+ "case": "blade_box",
+ "openfoam_cells": 43062,
+ "native_cells": {
+  "prism": 516,
+  "hex": 37176
+ },
+ "converted_cells": 5370,
+ "valid": {
+  "elements": 80008,
+  "min_volume": 9.77707033592898e-10,
+  "n_nonpositive": 0,
+  "sum_volume": 4.798351452183001,
+  "boundary_volume": 4.798351452183558,
+  "faces_used_more_than_twice": 0,
+  "faces_once_not_on_marker_or_reverse": 0,
+  "boundary_faces": 6300
+ },
+ "families": {
+  "hanging-node hex": {
+   "cells": 4932,
+   "shapes": 8,
+   "elements": {
+    "prism": 1676,
+    "pyramid": 24468,
+    "tet": 14652
+   },
+   "elements_per_cell": 8.27,
+   "cells_with_added_point": 127,
+   "added_points": 127,
+   "vol_rel_err_max": 8.765696457902265e-15,
+   "vol_diff_vs_openfoam_median": 0.00030401561814658143,
+   "vol_diff_vs_openfoam_max": 0.11277068790146687,
+   "min_element_volume_positive": true,
+   "su2_orth": {
+    "min": 15.028694658126323,
+    "p1": 68.35024092702369,
+    "median": 81.52932870716512,
+    "n": 22537
+   },
+   "su2_ar": {
+    "min": 1.0987627240500564,
+    "p1": 1.2364784970156375,
+    "median": 2.317411745909899,
+    "n": 22537
+   },
+   "su2_vr": {
+    "min": 1.3333427590267606,
+    "p1": 1.334559425276384,
+    "median": 3.1460414051734755,
+    "n": 22537
+   }
+  },
+  "polygonal prism": {
+   "cells": 380,
+   "shapes": 1,
+   "elements": {
+    "prism": 1140
+   },
+   "elements_per_cell": 3.0,
+   "cells_with_added_point": 0,
+   "added_points": 0,
+   "vol_rel_err_max": 1.0610889109962973e-14,
+   "vol_diff_vs_openfoam_median": 4.24885115209189e-14,
+   "vol_diff_vs_openfoam_max": 4.898717766792398e-06,
+   "min_element_volume_positive": true,
+   "su2_orth": {
+    "min": 54.742382383610156,
+    "p1": 65.04525598854556,
+    "median": 78.7925860580215,
+    "n": 1950
+   },
+   "su2_ar": {
+    "min": 1.8932400577266337,
+    "p1": 1.9423240871478662,
+    "median": 5.2811893700868815,
+    "n": 1950
+   },
+   "su2_vr": {
+    "min": 1.5307441459225946,
+    "p1": 1.5307441462307847,
+    "median": 2.261933674358299,
+    "n": 1950
+   }
+  },
+  "polyhedron": {
+   "cells": 58,
+   "shapes": 5,
+   "elements": {
+    "pyramid": 296,
+    "tet": 84
+   },
+   "elements_per_cell": 6.55,
+   "cells_with_added_point": 58,
+   "added_points": 58,
+   "vol_rel_err_max": 2.3354846093196748e-14,
+   "vol_diff_vs_openfoam_median": 5.23522475262714e-15,
+   "vol_diff_vs_openfoam_max": 0.11353028709759304,
+   "min_element_volume_positive": true,
+   "su2_orth": {
+    "min": 21.120794416323076,
+    "p1": 22.13979026445055,
+    "median": 71.69797401265865,
+    "n": 360
+   },
+   "su2_ar": {
+    "min": 1.7653736017678583,
+    "p1": 1.8508997500350945,
+    "median": 18.48590179448074,
+    "n": 360
+   },
+   "su2_vr": {
+    "min": 3.0124435920877772,
+    "p1": 3.3977049357901357,
+    "median": 25.730917041243575,
+    "n": 360
+   }
+  }
+ },
+ "domain_volume": {
+  "boundary_polygon_faces": 148,
+  "volume_openfoam_surface": 4.798351308048268,
+  "volume_of2su2_surface": 4.798351452183558,
+  "rel_change": 3.0038503043318237e-08,
+  "su2_elements_vs_of2su2_surface": -1.1624326669899402e-13
+ },
+ "su2_quality_native_points": {
+  "orth": {
+   "min": 48.206709190357834,
+   "p1": 66.36186479839726,
+   "median": 84.89827394542569,
+   "n": 52467
+  },
+  "ar": {
+   "min": 1.0000095955821806,
+   "p1": 1.000111902344381,
+   "median": 2.098989060928266,
+   "n": 52467
+  },
+  "vr": {
+   "min": 1.00002451960119,
+   "p1": 1.0002063093366609,
+   "median": 1.6899953786770998,
+   "n": 52467
+  }
+ },
+ "su2_quality_all": {
+  "points": 52956,
+  "orth_min_deg": 15.028694658126323,
+  "orth_p01_p1_p5_median": [
+   26.41938268671975,
+   66.36186194060498,
+   70.8319196389649,
+   84.84555084254377
+  ],
+  "points_orth_lt_20": 8,
+  "points_orth_lt_25": 35,
+  "points_orth_lt_30": 65,
+  "ar_max": 173.43692559763787,
+  "ar_p99": 17.238150760888104,
+  "vr_max": 357.0407300139268,
+  "edge_orth_min_deg": 7.157414605358525
+ },
+ "centre_point_only": {
+  "added_points": 4990,
+  "elements": 118068,
+  "su2_quality": {
+   "points": 57761,
+   "orth_min_deg": 15.028694658126323,
+   "orth_p01_p1_p5_median": [
+    26.038240419459797,
+    66.36186479697236,
+    77.97560472490379,
+    85.53314003877011
+   ],
+   "points_orth_lt_20": 10,
+   "points_orth_lt_25": 54,
+   "points_orth_lt_30": 84,
+   "ar_max": 173.43692559763787,
+   "ar_p99": 17.23815076087778,
+   "vr_max": 357.0407300139268,
+   "edge_orth_min_deg": 7.157414605358525
+  }
+ },
+ "patterns": {
+  "added_points": 185,
+  "elements": 80008
+ },
+ "optimised": {
+  "added_points": 185,
+  "elements": 80008,
+  "su2_quality": {
+   "points": 52956,
+   "orth_min_deg": 20.775048525187927,
+   "orth_p01_p1_p5_median": [
+    32.152796738206874,
+    66.36185900968303,
+    70.78838786773596,
+    84.84774945886258
+   ],
+   "points_orth_lt_20": 0,
+   "points_orth_lt_25": 25,
+   "points_orth_lt_30": 44,
+   "ar_max": 173.43692559763667,
+   "ar_p99": 17.23815076087762,
+   "vr_max": 356.9689660945284,
+   "edge_orth_min_deg": 5.901818440140403
+  },
+  "valid": {
+   "elements": 80008,
+   "min_volume": 4.146718354428851e-10,
+   "n_nonpositive": 0,
+   "sum_volume": 4.798351452183001,
+   "boundary_volume": 4.798351452183558,
+   "faces_used_more_than_twice": 0,
+   "faces_once_not_on_marker_or_reverse": 0,
+   "boundary_faces": 6300
+  }
+ }
+}

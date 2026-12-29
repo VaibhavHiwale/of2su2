@@ -1,0 +1,74 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  2606                                  |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      binary;
+    arch        "LSB;label=32;scalar=64";
+    class       polyBoundaryMesh;
+    location    "constant/polyMesh";
+    object      boundary;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+6
+(
+    farfield
+    {
+        type            patch;
+        nFaces          1088;
+        startFace       130272;
+    }
+    blade_wall
+    {
+        type            wall;
+        inGroups        1(wall);
+        nFaces          4756;
+        startFace       131360;
+    }
+    blade_root_cap
+    {
+        type            wall;
+        inGroups        1(wall);
+        nFaces          78;
+        startFace       136116;
+    }
+    blade_tip_cap
+    {
+        type            wall;
+        inGroups        1(wall);
+        nFaces          74;
+        startFace       136194;
+    }
+    AMI1
+    {
+        type            cyclicAMI;
+        inGroups        2(cyclicAMI rotating);
+        nFaces          2500;
+        startFace       136268;
+        matchTolerance  0.0001;
+        transform       noOrdering;
+        neighbourPatch  AMI2;
+        AMIMethod       faceAreaWeightAMI;
+        restartUncoveredSourceFace 1;
+    }
+    AMI2
+    {
+        type            cyclicAMI;
+        inGroups        2(cyclicAMI rotating);
+        nFaces          2500;
+        startFace       138768;
+        matchTolerance  0.0001;
+        transform       noOrdering;
+        neighbourPatch  AMI1;
+        AMIMethod       faceAreaWeightAMI;
+        restartUncoveredSourceFace 1;
+    }
+)
+
+// ************************************************************************* //

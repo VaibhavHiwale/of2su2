@@ -14,3 +14,15 @@ testcases/**/processor*/
 dist/
 build/
 *.egg-info/
+# example runs (rebuilt by examples/*/run.sh); the reports and figures in examples/*/results/ are tracked
+examples/**/NN/
+examples/**/WA/
+examples/**/single/
+examples/**/su2/log.*
+examples/**/su2/*.csv
+examples/**/su2/*.dat
+examples/**/su2/*.vtu
+examples/**/su2/*.json
+examples/**/*.su2.json
+examples/**/*.su2.info.json
+examples/**/restart*

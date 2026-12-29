@@ -231,3 +231,44 @@ def test_tri_interface_ami_pair_same_diagonal(tmp_path):
         rep0 = P.convert(case, d / "q.su2", log=lambda *a: None)
         m0 = _marker_tris(d / "q.su2", {"AMI1", "AMI2"})
         assert m0["AMI1"][2] == [4] and rep0["tri_interface_faces"] == 0
+
+
+def _su2_zones(path, d):
+    """split a (multizone) .su2 file into single-zone files"""
+    txt = Path(path).read_text().split("\n")
+    if not any(l.startswith("NZONE=") for l in txt):
+        return [Path(path)]
+    out, cur = [], None
+    for l in txt:
+        if l.startswith("IZONE="):
+            cur = []; out.append(cur)
+        elif cur is not None:
+            cur.append(l)
+    files = []
+    for i, z in enumerate(out):
+        f = d / f"zone{i + 1}.su2"; f.write_text("\n".join(z) + "\n"); files.append(f)
+    return files
+
+
+@pytest.mark.skipif(not (ROOT / "examples" / "meshes" / "blade_box" / "mrf2zone").exists(), reason="example mesh")
+def test_written_boundary_faces_pass_su2_orientation_check(tmp_path):
+    """SU2 tests a boundary face with the first node of its element that is not on the face; on the two-zone blade_box
+    mesh two AMI2 triangles failed that test although they are correctly wound (SU2 then flipped them). Every written
+    triangle and quad must pass SU2's test (re-read from the file, SU2 winding), and none may be wound against its
+    element (centroid test)."""
+    out = tmp_path / "mrf.su2"
+    P.convert(ROOT / "examples" / "meshes" / "blade_box" / "mrf2zone", out, nproc=2, log=lambda *a: None)
+    for zf in _su2_zones(out, tmp_path):
+        X, types, nodes, bfaces, bpatch, names = P.read_su2(zf)
+        bf_of = bfaces.copy(); tri = bf_of[:, 3] < 0
+        bf_of[tri, :3] = bf_of[tri, :3][:, ::-1]; bf_of[~tri] = bf_of[~tri][:, ::-1]   # back to OpenFOAM order
+        r = P.su2_boundary_flips(X, nodes, types, bf_of)
+        assert r["tri_flip"] == 0 and r["flip"] == 0 and r["unmatched"] == 0, (zf.name, r["tri_flip"], r["flip"])
+        so = P.check_su2(zf)["su2_orientation"]                                       # the --check path, same answer
+        assert so["boundary_tris_flip"] == 0 and so["boundary_quads_flip"] == 0, (zf.name, so)
+        F, fo = P.element_faces(nodes, types)
+        own = {tuple(sorted(f[f >= 0].tolist())): e for f, e in zip(F, fo)}
+        for f in bfaces[tri][:, :3]:
+            e = own[tuple(sorted(f.tolist()))]; c = X[nodes[e][nodes[e] >= 0]].mean(0)
+            a, b, d = X[f]
+            assert np.dot(np.cross(b - a, d - a), c - a) > 0, zf.name               # SU2 winding: normal into the element

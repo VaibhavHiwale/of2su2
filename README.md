@@ -11,6 +11,13 @@ valid, conformal SU2 mesh, and reports its quality exactly as SU2 computes it.
 - **Checked output**: no inverted elements, every face matched, Σ volume = domain volume, SU2's own dual-CV quality.
 - **Nothing dropped silently**: zones, interfaces, patch types and groups are carried over or listed.
 
+![workflow](https://raw.githubusercontent.com/VaibhavHiwale/of2su2/main/examples/workflow.png)
+
+![blade section: OpenFOAM mesh and SU2 mesh](https://raw.githubusercontent.com/VaibhavHiwale/of2su2/main/examples/01_snappy_mesh/results/section_blade.png)
+
+Section through a snappyHexMesh blade mesh. Left: OpenFOAM cells, pink = not readable by SU2. Right: the SU2 mesh
+written by of2su2 ([example 1](https://github.com/VaibhavHiwale/of2su2/tree/main/examples/01_snappy_mesh)).
+
 ## Installation
 
 ```bash
@@ -93,6 +100,17 @@ In the SU2 config use `MARKER_ZONE_INTERFACE= ( AMI1, AMI2 )` and `KIND_INTERPOL
 elements; `--tri-interface` triangulates every interface face identically on both sides and splits only the cells
 touching the interface (tets on the interface, pyramids elsewhere). It is the only option that changes cells SU2 could
 use as they are.
+
+## Examples
+
+Prebuilt meshes; no OpenFOAM needed.
+
+- [Example 1](https://github.com/VaibhavHiwale/of2su2/tree/main/examples/01_snappy_mesh): snappyHexMesh cells
+  SU2 cannot read → SU2 elements, checked cell by cell; quality compared with SU2's own output.
+- [Example 2](https://github.com/VaibhavHiwale/of2su2/tree/main/examples/02_mrf_rotor): rotor in an MRF zone →
+  two SU2 zones; SU2 solutions compared with the single-zone solution.
+
+![OpenFOAM cells and the SU2 elements of2su2 writes for them](https://raw.githubusercontent.com/VaibhavHiwale/of2su2/main/examples/01_snappy_mesh/results/rotor_cut/gallery.png)
 
 ## Known limitations
 
