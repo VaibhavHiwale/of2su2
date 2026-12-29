@@ -97,10 +97,36 @@ def frame(ax, box, labels):
         ax.spines[sp].set_visible(False)
 
 
-def element_legend(fig, extra=(), y=0.005):
+def element_legend(fig, extra=(), y=0.005, ncol=None):
     h = [plt.Rectangle((0, 0), 1, 1, fc=c, ec=INK, lw=0.4) for c in COLOR.values()] + [e[0] for e in extra]
-    fig.legend(h, list(NAME.values()) + [e[1] for e in extra], loc="lower center", ncol=len(h), frameon=False,
+    fig.legend(h, list(NAME.values()) + [e[1] for e in extra], loc="lower center", ncol=ncol or len(h), frameon=False,
                fontsize=8.5, bbox_to_anchor=(0.5, y))
+
+
+def read_set(path):
+    """labels of an OpenFOAM cellSet/faceSet as checkMesh writes it (header may say binary, labels are text)"""
+    import re
+    txt = open(path, "rb").read().decode("latin-1")
+    body = txt[txt.index("}", txt.index("FoamFile")) + 1:]
+    m = re.search(r"(\d+)\s*\(([\d\s]*)\)", body)
+    return np.array(m.group(2).split(), dtype=np.int64) if m else np.zeros(0, np.int64)
+
+
+def checkmesh_cells(mesh, names):
+    """cells in checkMesh sets (faceSets → owner and neighbour cells)"""
+    own, nei = mesh["owner"], mesh["neighbour"]
+    cells = set()
+    for n in names:
+        path = os.path.join(mesh["path"], "sets", n)
+        if not os.path.exists(path):
+            continue
+        ids = read_set(path)
+        import re
+        if re.search(r"class\s+faceSet", open(path, "rb").read(2000).decode("latin-1")):
+            cells |= set(own[ids].tolist()) | set(nei[ids[ids < len(nei)]].tolist())
+        else:
+            cells |= set(ids.tolist())
+    return cells
 
 
 def planes(mesh, outdir, spec, nproc):
@@ -114,6 +140,10 @@ def planes(mesh, outdir, spec, nproc):
     bad_el = np.zeros(len(res["types"]), bool)
     bad_el[np.flatnonzero(np.isin(res["nodes"], badp).any(1))] = True
     print(f"converted: {len(res['types']):,} elements; points with SU2 orthogonality < 20°: {len(badp):,}", flush=True)
+    cm_sets = [n for n in ("skewFaces", "lowQualityTetFaces", "concaveCells", "wrongOrientedFaces", "nonOrthoFaces")
+               if os.path.exists(os.path.join(mesh["path"], "sets", n))]
+    cm_bad = checkmesh_cells(mesh, [n for n in cm_sets if n != "concaveCells"])   # concave: too common to outline
+    print(f"checkMesh-flagged cells outlined: {len(cm_bad):,} (sets {', '.join(n for n in cm_sets if n != 'concaveCells')})", flush=True)
     for s in json.load(open(spec)):
         axis = "xyz".index(s["axis"]); other = [i for i in range(3) if i != axis]; box = tuple(map(tuple, s["box"]))
         lab = tuple("xyz"[i] for i in other)
@@ -134,22 +164,26 @@ def planes(mesh, outdir, spec, nproc):
         fig, axs = plt.subplots(1, 2, figsize=(12.5, max(3.2, 6.0 * h / w + 1.3)), facecolor="white")
         lw = 0.3 if len(ps) < 4000 else 0.15
         draw(axs[0], pf, ["white" if t > 0 else NOT_SU2 for _, t, _ in pf], lw=lw)
+        flagged = [p for p, t, c in pf if c in cm_bad]
+        if flagged:
+            axs[0].add_collection(PolyCollection(flagged, facecolors="none", edgecolors="#e00000", linewidths=1.0))
         draw(axs[1], ps, [COLOR[t] for _, t, _ in ps], lw=lw)
         if badpolys:
             axs[1].add_collection(PolyCollection(badpolys, facecolors="none", edgecolors="#e00000", linewidths=1.0))
         n_not = sum(1 for _, t, _ in pf if t == 0)
-        axs[0].set_title(f"OpenFOAM (snappyHexMesh): {n_not:,} of {len(pf):,} cells in view not readable by SU2",
-                         loc="left", fontsize=9)
-        axs[1].set_title(f"SU2 (of2su2): {len(ps):,} elements in view; red: SU2 orthogonality < 20° ({len(badpolys)})",
+        axs[0].set_title(f"OpenFOAM: {n_not:,} of {len(pf):,} cells in view not readable by SU2"
+                         + (f"\nred: checkMesh-flagged cells ({len(flagged)})" if cm_bad else ""), loc="left", fontsize=9)
+        axs[1].set_title(f"SU2 (of2su2): {len(ps):,} elements in view\nred: SU2 orthogonality < 20° ({len(badpolys)})",
                          loc="left", fontsize=9)
         for ax in axs:
             frame(ax, box, lab)
         element_legend(fig, extra=((plt.Rectangle((0, 0), 1, 1, fc="white", ec=INK, lw=0.4), "OpenFOAM cell readable by SU2"),
                                    (plt.Rectangle((0, 0), 1, 1, fc=NOT_SU2, ec=INK, lw=0.4), "OpenFOAM cell not readable by SU2"),
-                                   (plt.Rectangle((0, 0), 1, 1, fc="none", ec="#e00000", lw=1.0), "orthogonality < 20°")))
+                                   (plt.Rectangle((0, 0), 1, 1, fc="none", ec="#e00000", lw=1.0),
+                                    "red outline: flagged (see titles)")), ncol=4, y=0.0)
         fig.suptitle(f"{s['title']}  —  OpenFOAM {mesh['ncells_total']:,} cells → SU2 {len(T):,} elements",
                      fontsize=10, x=0.01, ha="left")
-        fig.tight_layout(rect=(0, 0.08, 1, 0.94))
+        fig.tight_layout(rect=(0, 0.11, 1, 0.94))
         p = os.path.join(outdir, s["name"] + ".png"); fig.savefig(p, dpi=140); plt.close(fig)
         print("written", p, flush=True)
 

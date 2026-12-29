@@ -337,3 +337,44 @@ def test_motorbike_joint_relabel_of_all_wall_faces(tmp_path):
     assert rep["wall_elements_split_for_su2"] == 0
     chk = P.check_su2(tmp_path / "joint_relabel.su2")["su2_orientation"]
     assert chk["boundary_quads_flip"] == 0 and chk["boundary_tris_flip"] == 0 and chk["flip"] == 0
+
+
+def _die_in_one_chunk(chunk):
+    """worker function: the process holding item 0 dies (as a crashed worker would); others square their items"""
+    import os
+    if 0 in chunk and os.getpid() != _PARENT_PID[0]:
+        os._exit(1)
+    return [x * x for x in chunk]
+
+
+_PARENT_PID = [None]
+
+
+def test_pmap_worker_death_falls_back_to_serial_not_hang():
+    """A worker process that dies must not hang the conversion: the step is redone serially, same result."""
+    import os, threading
+    _PARENT_PID[0] = os.getpid()
+    items = list(range(2000))
+    out, err = [], []
+
+    def run():
+        try:
+            out.append([x for part in P._pmap(_die_in_one_chunk, items, 4) for x in part])
+        except Exception as e:  # noqa: BLE001
+            err.append(e)
+    P.PMAP_FALLBACKS.clear()
+    t = threading.Thread(target=run, daemon=True)
+    t.start(); t.join(60)
+    assert not t.is_alive(), "_pmap hung after a worker died"
+    assert not err, err
+    assert out[0] == [x * x for x in items]
+    assert P.PMAP_FALLBACKS == ["_die_in_one_chunk"]
+
+
+def test_parallel_and_serial_conversion_identical(tmp_path):
+    """--nproc 4 and --nproc 1 write byte-identical SU2 files (rotor cut: large enough to use 4 workers)."""
+    case = ROTOR
+    a, b = tmp_path / "par.su2", tmp_path / "ser.su2"
+    P.convert(case, a, nproc=4, log=lambda *x: None)
+    P.convert(case, b, nproc=1, log=lambda *x: None)
+    assert a.read_bytes() == b.read_bytes()

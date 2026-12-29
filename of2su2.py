@@ -35,13 +35,18 @@ Every conversion checks itself and writes <out.su2>.json:
 """
 import argparse
 import json
+import os
 import re
 import sys
 import time
 from itertools import combinations, product  # noqa: F401  (combinations kept for small-polygon fallbacks)
 from pathlib import Path
 
-import numpy as np
+# of2su2 parallelises with processes (fork), never with BLAS threads: one BLAS/OpenMP thread per process, set before
+# numpy loads, so no thread pools exist when workers are forked (fork with running threads can break a worker)
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+import numpy as np  # noqa: E402
 
 __version__ = "1.0.1"
 
@@ -879,20 +884,32 @@ CEN = -2                                                             # pattern c
 APX = -3                                                             # centre point of a centre-point split
 
 
+PMAP_FALLBACKS = []                                                  # parallel steps redone serially (worker died)
+
+
 def _pmap(func, items, nproc):
-    """[func(chunk) for chunk in chunks(items)] in parallel (fork) or serially; results in input order."""
+    """[func(chunk) for chunk in chunks(items)] in parallel (fork) or serially; results in input order.
+    If a worker process dies (crash, killed), the step is redone serially instead of waiting forever — the result is
+    the same, because every chunk is computed independently."""
     items = list(items)
     if not items:
         return []
-    import os
     import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
     n = max(1, min(nproc or os.cpu_count() or 1, len(items) // 200 or 1))
     m = n * 8                                                        # ~8 chunks per worker for load balance
     chunks = [ch for ch in (items[k * len(items) // m:(k + 1) * len(items) // m] for k in range(m)) if ch]
     if n == 1 or "fork" not in mp.get_all_start_methods():
         return [func(ch) for ch in chunks]
-    with mp.get_context("fork").Pool(n) as pool:
-        return pool.map(func, chunks, chunksize=1)
+    try:
+        with ProcessPoolExecutor(n, mp_context=mp.get_context("fork")) as ex:
+            return list(ex.map(func, chunks))
+    except BrokenProcessPool as err:
+        PMAP_FALLBACKS.append(func.__name__)
+        print(f"of2su2: a worker process died in {func.__name__} ({err}); redoing this step serially",
+              file=sys.stderr, flush=True)
+        return [func(ch) for ch in chunks]
 
 
 def _cell_pieces(c, fpieces):
@@ -2367,6 +2384,7 @@ def zone_split(mesh, res, info):
 def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=None, auto_merge=True, patterns=True,
             nproc=None, opt_vr=None, tri_interface=False, log=print):
     t0 = time.time()
+    PMAP_FALLBACKS.clear()
     mesh = read_polymesh(case)
     log(f"read {mesh['dir']}: {len(mesh['points']):,} points, {len(mesh['foff']) - 1:,} faces, "
         f"{len(mesh['patches'])} patches, cellZones {list(mesh['zones'])}  ({time.time() - t0:.1f} s)")
@@ -2455,6 +2473,7 @@ def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=
     Path(str(out) + ".info.json").write_text(json.dumps(info, indent=1))
     report["_res"] = res
     report["seconds"] = round(time.time() - t0, 2)
+    report["parallel_steps_redone_serially"] = list(PMAP_FALLBACKS)   # a worker died there; result unchanged
     Path(str(out) + ".json").write_text(json.dumps({k: v for k, v in report.items() if k != "_res"}, indent=1))
     return report
 
@@ -2536,6 +2555,9 @@ def check_su2(path, vtk=None):
 def _summary(rep):
     """Short human-readable verdict (per zone), interfaces, and everything NOT carried over."""
     lines = []
+    if rep.get("parallel_steps_redone_serially"):
+        lines.append("note: a worker process died in " + ", ".join(rep["parallel_steps_redone_serially"])
+                     + " — redone serially (same result)")
     for pair, gap in rep.get("merged_pairs", {}).items():
         lines.append(f"glued coupled patches {pair} into one zone (gap {gap:.2g})")
     parts = rep.get("parts") or {"all": rep}
