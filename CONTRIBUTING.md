@@ -81,3 +81,5 @@ versions.
 
 Keep each pull request to one topic and fill in the template: the problem, the change, its regression test, and the numbers
 before and after. Add a line to `CHANGELOG.md` under "Unreleased".
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
