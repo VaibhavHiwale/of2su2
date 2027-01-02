@@ -1,6 +1,15 @@
 name: Problem with a conversion
 description: Invalid mesh, poor quality, a crash, or SU2 rejects the file
+labels: [bug]
 body:
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before you report
+      options:
+        - label: I use the latest version (`pip install -U of2su2`) or the current `main`.
+        - label: I looked for a similar problem in the open and closed issues.
+        - label: I read "What it handles" and the limitations in the README.
   - type: textarea
     id: what
     attributes:

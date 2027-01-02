@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Report of what SU2's wall functions see at each wall point: direction and distance of the point SU2 uses.
 - Zero-thickness walls in the OpenFOAM mesh (two wall faces with the same points) are counted and reported.
 - Examples: snappyHexMesh blade mesh, two-zone rotor, OpenFOAM motorBike tutorial.
+- GitHub shows every regression test with its result for each push and pull request.
 - Contributor guide, issue forms, pull request template, this changelog, and a list of tested OpenFOAM and SU2 versions.
 
 ### Changed

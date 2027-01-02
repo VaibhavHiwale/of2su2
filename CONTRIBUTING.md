@@ -21,7 +21,8 @@ pip install . pytest
 python3 -m pytest -q tests/
 ```
 
-The same tests run on GitHub for every push and pull request (Python 3.10 to 3.13).
+The same tests run on GitHub for every push and pull request (Python 3.10 to 3.13). On the pull request, "Details" next to the
+check, then "Summary", lists every test with its result; a failed test is also marked under "Files changed".
 
 ## What a change must keep
 

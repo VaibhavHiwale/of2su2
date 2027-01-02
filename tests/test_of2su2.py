@@ -60,6 +60,7 @@ def rotor(tmp_path_factory):
 
 
 def test_rotor_cut_valid_and_conformal(rotor):
+    """Cut of a snappyHexMesh rotor mesh: no element with volume ≤ 0, every face matched, volume sum = domain volume."""
     rep, _ = rotor
     part = rep["parts"]["all"]
     assert part["n_nonpositive"] == 0
@@ -77,6 +78,7 @@ def test_rotor_cut_quality_not_worse_than_recorded(rotor):
 
 
 def test_check_reads_back_same_quality(rotor):
+    """`--check` on the written .su2 file gives the same quality values as the conversion."""
     rep, out = rotor
     chk = P.check_su2(out)
     a, b = rep["parts"]["all"]["su2_quality"], chk["su2_quality"]
@@ -149,6 +151,7 @@ def test_baffled_zones_become_su2_zones(tmp_path):
 
 
 def test_single_zone_lists_dropped_zones(tmp_path):
+    """`--single-zone` writes one zone and lists the cellZone and faceZone it leaves out."""
     case = _two_hex_case(tmp_path)
     rep = P.convert(case, tmp_path / "one.su2", single_zone=True, log=lambda *a: None)
     nc = " ".join(rep["info"]["not_carried_over"])

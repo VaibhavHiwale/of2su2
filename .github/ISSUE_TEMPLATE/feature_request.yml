@@ -1,5 +1,6 @@
 name: Feature request
 description: A mesh type, cell type or option of2su2 does not have
+labels: [enhancement]
 body:
   - type: textarea
     id: need
