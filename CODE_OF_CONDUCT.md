@@ -56,11 +56,12 @@ further defined and clarified by project maintainers.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported in two ways:
+reported in three ways:
+* Privately, to the maintainer, Vaibhav Hiwale: of2su2@gmail.com.
 * Privately, to GitHub: open the "..." menu of the comment, issue or pull
   request and choose "Report content".
-* Publicly, to the maintainer, Vaibhav Hiwale: open an issue in this repository.
-  Everyone can read it, so leave out anything private.
+* Publicly: open an issue in this repository. Everyone can read it, so leave
+  out anything private.
 
 All complaints made to the maintainer will be reviewed and will result in a
 response that is deemed necessary and appropriate to the circumstances.
