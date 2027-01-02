@@ -1,6 +1,6 @@
 # of2su2 — OpenFOAM mesh → SU2 mesh
 
-[![PyPI](https://img.shields.io/pypi/v/of2su2?label=PyPI)](https://pypi.org/project/of2su2/) [![tests](https://github.com/VaibhavHiwale/of2su2/actions/workflows/tests.yml/badge.svg)](https://github.com/VaibhavHiwale/of2su2/actions/workflows/tests.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/VaibhavHiwale/of2su2/blob/main/LICENSE) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24127911.svg)](https://doi.org/10.5281/zenodo.24127911)
+[![PyPI](https://img.shields.io/pypi/v/of2su2?label=PyPI)](https://pypi.org/project/of2su2/) [![Regression tests](https://github.com/VaibhavHiwale/of2su2/actions/workflows/tests.yml/badge.svg)](https://github.com/VaibhavHiwale/of2su2/actions/workflows/tests.yml) [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/VaibhavHiwale/of2su2/blob/main/LICENSE) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24127911.svg)](https://doi.org/10.5281/zenodo.24127911)
 
 Converts an OpenFOAM mesh (`constant/polyMesh`, including snappyHexMesh meshes with polyhedra and hanging nodes) into a
 valid, conformal SU2 mesh, and reports its quality exactly as SU2 computes it.
@@ -140,7 +140,11 @@ Not tested yet: OpenFOAM v2612 (ESI) and OpenFOAM 14 (Foundation, openfoam.org).
 See [docs/METHOD.md](https://github.com/VaibhavHiwale/of2su2/blob/main/docs/METHOD.md): SU2 mesh requirements (from the SU2 source), the conversion steps, the quality
 metrics, performance, validation results and credits.
 
-## Tests
+## Regression tests
+
+They run on GitHub for every push and pull request. The
+[Actions page](https://github.com/VaibhavHiwale/of2su2/actions/workflows/tests.yml) lists each run; open one to see every test, what
+it checks and whether it passed.
 
 ```bash
 pip install pytest && python3 -m pytest -q tests/
