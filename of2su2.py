@@ -1489,7 +1489,8 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
         els, x = by_cell[c]
         a = None
         if x is not None:
-            a = nX + len(newX); newX.append(x)
+            a = nX + len(newX)
+            newX.append(x)
         for t, e in els:
             extra[t].append(tuple(a if p == APX else p for p in e)); src[t].append(c)
     del by_cell
@@ -1852,7 +1853,8 @@ def su2_boundary_flips(X, nodes, types, bfaces):
             fail += np.einsum("ij,ij->i", np.cross(X[Qo[:, b]] - A, X[Qo[:, c]] - A), X[ref] - A) < 0
         bad = fail >= 3
         out.update(unmatched=int((~ok).sum()), flip=int(bad.sum()), distorted=int((fail == 2).sum()),
-                   _faces=Qo[bad], _elems=el[ok][bad], _q_all=Qo, _q_el=el[ok], _owners=own_[ok][bad])
+                   _faces=Qo[bad], _elems=el[ok][bad], _q_all=Qo, _q_el=el[ok], _owners=own_[ok][bad],
+                   _rows=q[ok][bad])
     if len(tri):
         own_ = match(T3, 3); ok = own_ >= 0
         el = su2_element(T3, own_); out["foreign"] += int((el != own_).sum())
@@ -1860,9 +1862,23 @@ def su2_boundary_flips(X, nodes, types, bfaces):
         A = X[To[:, 0]]
         bad = np.einsum("ij,ij->i", np.cross(X[To[:, 1]] - A, X[To[:, 2]] - A), X[ref] - A) < 0
         out.update(unmatched=out["unmatched"] + int((~ok).sum()), tri_flip=int(bad.sum()),
-                   _tri_faces=To[bad], _tri_elems=el[ok][bad], _t_all=To, _t_el=el[ok], _tri_owners=own_[ok][bad])
+                   _tri_faces=To[bad], _tri_elems=el[ok][bad], _t_all=To, _t_el=el[ok], _tri_owners=own_[ok][bad],
+                   _tri_rows=tri[ok][bad])
     return out
 
+
+def su2_reoriented(bfaces, bq):
+    """Boundary faces as SU2 holds them after its own re-orientation (Check_BoundElem_Orientation flips the faces
+    su2_boundary_flips reports, e.g. one face of each zero-thickness wall pair): those rows reversed (rows, not point
+    sets: the two faces of a zero-thickness pair have the same points and SU2 flips only one)."""
+    rows = np.concatenate([np.asarray(bq.get("_rows", []), np.int64), np.asarray(bq.get("_tri_rows", []), np.int64)])
+    if not len(rows):
+        return bfaces
+    out = bfaces.copy()
+    for i in rows.tolist():
+        k = 4 if bfaces[i, 3] >= 0 else 3
+        out[i, :k] = bfaces[i, :k][::-1]
+    return out
 
 def _face_fail(X, f, ref):
     """number of SU2 test tets of boundary face f (SU2 winding, 3 or 4 nodes) that are negative with reference ref"""
@@ -2234,6 +2250,83 @@ def bad_points(res, n_orig, q, thr=25.0):
             "original_points_touching_decomposed_cells": int(((bad < n_orig) & dec[bad]).sum())}
 
 
+def su2_wall_neighbours(X, nodes, types, bfaces, bpatch, wall_ids, n_orig, names=None):
+    """What SU2's wall functions see at each wall vertex (SU2 v8.5.0: CPhysicalGeometry::FindNormal_Neighbor picks, among
+    the edge neighbours, the point whose edge has the largest cosine with the marker's vertex normal; the wall functions
+    (CIncNSSolver / CNSSolver SetTau_Wall_WF) use the velocity there and |x_j - x_i| as the wall distance). Per wall marker,
+    as SU2 stores vertices: the median-dual normal of that marker's faces at the point. Reported: chosen edge more than
+    45° off the normal, |x_j - x_i| more than twice the normal distance, neighbour itself on a wall, and normals that
+    cancel (thin sheets whose two sides share points: no wall direction, SU2's unit normal is 0/0)."""
+    wall_ids = [int(i) for i in wall_ids]
+    out = {"markers": {}, "total": {}}
+    if not wall_ids:
+        return out
+    e = []
+    for t in (VTK_TET, VTK_HEX, VTK_PRISM, VTK_PYR):
+        sel = nodes[types == t]
+        if len(sel):
+            e.append(np.stack([sel[:, EDGES[t][:, 0]].ravel(), sel[:, EDGES[t][:, 1]].ravel()], 1))
+    e = np.unique(np.sort(np.concatenate(e), 1), axis=0)
+    a, b = np.concatenate([e[:, 0], e[:, 1]]), np.concatenate([e[:, 1], e[:, 0]])
+    o = np.argsort(a, kind="stable"); a, b = a[o], b[o]                     # CSR: neighbours b of point a
+    start = np.searchsorted(a, np.arange(len(X) + 1))
+    on_wall = np.zeros(len(X), bool)
+    wf = bfaces[np.isin(bpatch, wall_ids)][:, :4].ravel()
+    on_wall[wf[wf >= 0]] = True                                             # -1 = no 4th corner (triangle)
+    dec = np.zeros(len(X), bool)
+    d = nodes[(nodes >= n_orig).any(1)]
+    dec[d[d >= 0]] = True
+    # inward reference: mean centroid of the elements around each point
+    cs, cn = np.zeros((len(X), 3)), np.zeros(len(X))
+    for t in (VTK_TET, VTK_HEX, VTK_PRISM, VTK_PYR):
+        sel = nodes[types == t][:, :NODES[t]]
+        if len(sel):
+            c = X[sel].mean(1)
+            for k in range(NODES[t]):
+                np.add.at(cs, sel[:, k], c); np.add.at(cn, sel[:, k], 1)
+    tot = {k: 0 for k in ("vertices", "off_normal_gt45", "distance_gt2x", "neighbour_on_wall", "normal_cancelled",
+                          "off_normal_gt45_at_decomposed", "vertices_at_decomposed")}
+    for w in wall_ids:
+        F = bfaces[bpatch == w]
+        if not len(F):
+            continue
+        pp, nn = _bnd_dual_normals(X, F)
+        p, n = np.concatenate(pp), np.concatenate(nn)
+        pts, inv = np.unique(p, return_inverse=True)
+        N = np.zeros((len(pts), 3)); np.add.at(N, inv, n)
+        A = np.zeros(len(pts)); np.add.at(A, inv, np.linalg.norm(n, axis=1))
+        L = np.linalg.norm(N, axis=1)
+        cancelled = L < 1e-3 * A
+        u = N / np.where(L > 0, L, 1)[:, None]
+        inward = cs[pts] / np.maximum(cn[pts], 1)[:, None] - X[pts]
+        u *= np.where(np.einsum("ij,ij->i", u, inward) < 0, -1.0, 1.0)[:, None]
+        # all (vertex, neighbour) pairs, best cosine per vertex
+        cnt = start[pts + 1] - start[pts]
+        vi = np.repeat(np.arange(len(pts)), cnt)
+        nb = b[np.concatenate([np.arange(start[q], start[q + 1]) for q in pts])] if len(pts) else np.zeros(0, int)
+        v = X[nb] - X[pts[vi]]
+        dl = np.linalg.norm(v, axis=1)
+        cosv = np.einsum("ij,ij->i", v, u[vi]) / np.where(dl > 0, dl, 1)
+        order = np.lexsort((cosv, vi))                                      # last per vertex = largest cosine
+        last = np.r_[np.flatnonzero(np.diff(vi[order])), len(order) - 1]
+        best = order[last]
+        cbest, dbest, jbest = cosv[best], dl[best], nb[best]
+        dn = cbest * dbest
+        ok = ~cancelled
+        m = {"vertices": int(len(pts)),
+             "off_normal_gt45": int((ok & (cbest < np.cos(np.radians(45)))).sum()),
+             "distance_gt2x": int((ok & (dbest > 2 * np.maximum(dn, 1e-300))).sum()),
+             "neighbour_on_wall": int((ok & on_wall[jbest]).sum()),
+             "normal_cancelled": int(cancelled.sum()),
+             "vertices_at_decomposed": int(dec[pts].sum()),
+             "off_normal_gt45_at_decomposed": int((ok & dec[pts] & (cbest < np.cos(np.radians(45)))).sum())}
+        out["markers"][names[w] if names else str(w)] = m
+        for k in tot:
+            tot[k] += m[k]
+    out["total"] = tot
+    return out
+
+
 # ============================================================================ zones, interfaces and mesh information
 _SU2_BAD = re.compile(r"[\s(){}:,%=]")
 
@@ -2457,10 +2550,15 @@ def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=
                              zone_header=f"IZONE= {iz + 1}\n" if multizone else None, fh=fh)
             sub = {"X": X, "types": types_z, "nodes": nodes_z, "bfaces": z["bfaces"]}
             chk = check(sub)
-            q = su2_quality(X, nodes_z, types_z, z["bfaces"], z["bpatch"])
+            bf_su2 = su2_reoriented(z["bfaces"], bq)                     # the wall normals SU2 will hold
+            q = su2_quality(X, nodes_z, types_z, bf_su2, z["bpatch"])
             part = {"points": npts, **chk, "markers": {names[i]: int((z["bpatch"] == i).sum())
                                                        for i in np.unique(z["bpatch"])},
                     "su2_quality": su2_quality_summary(q), "su2_orientation": zo}
+            wall_ids = [i for i, pn in enumerate(res["names"])
+                        if mesh.get("patch_info", {}).get(pn, {}).get("type") == "wall"]
+            part["su2_wall_neighbours"] = su2_wall_neighbours(X, nodes_z, types_z, bf_su2, z["bpatch"], wall_ids,
+                                                              len(mesh["points"]), names)
             if not multizone:
                 part["bad_points"] = bad_points(res, len(mesh["points"]), q)
                 res["quality"] = q
@@ -2528,7 +2626,9 @@ def read_su2_vtk(path, npnt):
 def check_su2(path, vtk=None):
     X, types, nodes, bfaces, bpatch, names = read_su2(path)
     vol = element_volumes(X, nodes, types)
-    q = su2_quality(X, nodes, types, bfaces, bpatch)
+    bf_of0 = bfaces.copy(); qm0 = bf_of0[:, 3] >= 0
+    bf_of0[qm0] = bf_of0[qm0][:, ::-1]; bf_of0[~qm0, :3] = bf_of0[~qm0, :3][:, ::-1]
+    q = su2_quality(X, nodes, types, su2_reoriented(bfaces, su2_boundary_flips(X, nodes, types, bf_of0)), bpatch)
     out = {"su2": str(path), "points": int(len(X)), "elements": {n: int((types == t).sum()) for t, n in
            ((VTK_HEX, "hex"), (VTK_PRISM, "prism"), (VTK_PYR, "pyramid"), (VTK_TET, "tet"))},
            "markers": names, "n_nonpositive": int((vol <= 0).sum()), "su2_quality": su2_quality_summary(q)}
@@ -2584,6 +2684,14 @@ def _summary(rep):
             lines.append(f"  SU2 orientation check (as SU2 v8.5.0 does it): flips {so['flip']}, distorted "
                          f"{so['distorted']:,}; boundary quads flips {so['boundary_quads_flip']}, distorted "
                          f"{so['boundary_quads_distorted']}; boundary triangles flips {so.get('boundary_tris_flip', 0)}")
+        wn = part.get("su2_wall_neighbours", {}).get("total")
+        if wn and wn.get("vertices"):
+            pc = lambda k: 100.0 * wn[k] / wn["vertices"]
+            lines.append(f"  SU2 wall functions (point off the wall as SU2 v8.5.0 picks it, {wn['vertices']:,} wall vertices): "
+                         f"> 45° off the normal {pc('off_normal_gt45'):.1f}% ({wn['off_normal_gt45_at_decomposed']:,} of "
+                         f"{wn['off_normal_gt45']:,} at decomposed cells), wall distance > 2x {pc('distance_gt2x'):.1f}%, "
+                         f"neighbour on a wall {pc('neighbour_on_wall'):.1f}%, no wall direction (thin sheet) "
+                         f"{wn['normal_cancelled']}")
         b = part.get("bad_points")
         if b and b["points"]:
             lines.append(f"  points < {b['threshold_deg']:.0f}°: {b['added_centre_points']} added centre points, "

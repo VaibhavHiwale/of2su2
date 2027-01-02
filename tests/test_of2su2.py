@@ -378,3 +378,32 @@ def test_parallel_and_serial_conversion_identical(tmp_path):
     P.convert(case, a, nproc=4, log=lambda *x: None)
     P.convert(case, b, nproc=1, log=lambda *x: None)
     assert a.read_bytes() == b.read_bytes()
+
+
+def test_motorbike_zero_thickness_wall_normals_as_su2(tmp_path):
+    """SU2 re-orients one face of a zero-thickness wall pair (Check_BoundElem_Orientation); in SU2 the two faces then ADD
+    in the vertex normal. su2_reoriented must reverse exactly that one face, so the area sums of the quality metrics see
+    no cancelled boundary area (motorBike: CV face AR max was 7.5e14 instead of SU2's 37223)."""
+    rep, part, o = _mb("zero_thickness_wall", tmp_path)
+    res = rep["_res"]; X, bf = res["X"], res["bfaces"]
+    bq = P.su2_boundary_flips(X, res["nodes"], res["types"], bf)
+    key = [tuple(sorted(r[r >= 0].tolist())) for r in bf]
+    pair = [i for i, k in enumerate(key) if key.count(k) == 2]
+    assert len(pair) == 2
+    bf2 = P.su2_reoriented(bf, bq)
+    flipped = [i for i in pair if not np.array_equal(bf2[i], bf[i])]
+    assert len(flipped) == 1
+    nrm = lambda f: np.cross(X[f[1]] - X[f[0]], X[f[2]] - X[f[0]])
+    a, b = (bf2[i][bf2[i] >= 0] for i in pair)
+    assert np.dot(nrm(a), nrm(b)) > 0                                 # the pair's normals now add
+
+
+def test_wall_neighbour_report_counts(tmp_path):
+    """The SU2 wall-function report: every wall vertex counted once per wall marker, the counts within range, and a
+    native hex with 3 wall faces (sharp edge) has wall vertices whose point off the wall is > 45 deg from the normal."""
+    rep, part, o = _mb("sharp_edge_hex", tmp_path)
+    t = part["su2_wall_neighbours"]["total"]
+    assert t["vertices"] > 0
+    for k in ("off_normal_gt45", "distance_gt2x", "neighbour_on_wall", "normal_cancelled"):
+        assert 0 <= t[k] <= t["vertices"]
+    assert t["off_normal_gt45"] > 0
