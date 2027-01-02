@@ -15,6 +15,8 @@ CASES = {   # case → (cells, what it covers)
     "tet_hanging_nodes": ([90416], "tet with 2 hanging nodes off its edges: no valid centre point with the quads kept"),
     "wall_pair_triangulated": ([184297, 184301], "two cells whose wall polygons share 3 points"),
     "tet_wedge": ([111681], "thin tet wedge on a wall (2 triangles + 2 quads, 5 points): a centre point in it is poor"),
+    "thin_wall_hexlike": ([56429], "thin wall cell with 2 triangles + 4 quads: a centre point in it is poor"),
+    "thin_wall_pentagons": ([54518], "thin wall cell with 2 triangles + 1 quad + 2 pentagons: a centre point in it is poor"),
     "zero_thickness_wall": ([1412, 1428], "two wall triangles with the same points (zero-thickness wall in OpenFOAM)"),
     "sharp_edge_hex": ([None], "native hex with 3 wall faces SU2 re-orients for every relabelling"),
     "wall_face_in_other_element": ([None], "wall triangle of a prism whose 3 points a hex (written earlier) also holds: "

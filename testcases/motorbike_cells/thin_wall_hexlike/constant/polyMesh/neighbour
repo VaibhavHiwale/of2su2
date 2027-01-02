@@ -1,0 +1,15 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class labelList;
+    object neighbour;
+}
+5
+(
+3
+3
+3
+4
+5
+)

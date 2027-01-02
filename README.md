@@ -64,7 +64,7 @@ NOT carried over: pointZone 'frozenPoints' (0 points): the SU2 mesh format has n
 | `--single-zone` | one SU2 zone even if the mesh has separated cellZones |
 | `--merge A B` | with `--single-zone`: glue this coupled patch pair (default: every cyclic/cyclicAMI pair whose points coincide is glued) |
 | `--no-merge` | keep coupled patches as separate markers |
-| `--no-patterns` | do not use the hanging-node transition patterns or the tet-wedge split (centre-point split instead) |
+| `--no-patterns` | do not use the hanging-node transition patterns or the splits of thin wall cells (centre-point split instead) |
 | `--nproc N` | worker processes (default: all CPUs; 1 = serial; the output does not depend on N) |
 | `--check MESH.su2` | score an existing .su2 file instead of converting (`--vtk flow.vtk`: compare with SU2's output) |
 | `--json` | print the full report |
@@ -77,6 +77,7 @@ NOT carried over: pointZone 'frozenPoints' (0 points): the SU2 mesh format has n
 | hex with hanging nodes (2:1 refinement transitions) | mixed-element transition pattern (tets/pyramids/prisms/hexes, mostly no added point) when valid and not worse than the centre-point split |
 | polygonal prisms (wall layers over split faces) | triangular prisms, no added point |
 | tet-wedges on a wall (2 triangles + 2 quads) | where an added centre point would be poor in SU2 (below 20°): one pyramid, no added point; the wall quad becomes 2 triangles |
+| other thin wall cells | where an added centre point would be poor in SU2 (below 20°): split from one of their own corners, no added point, if the neighbours allow it |
 | other polyhedra and tet-wedges | pyramids + tets around one added centre point; polygon faces triangulated once → conformal |
 | patches | markers (`MARKER_TAG=`), SU2 face winding |
 | cellZones separated in OpenFOAM (`createBaffles` + `mergeOrSplitBaffles -split`) | one SU2 zone per cellZone + `rest` (`NZONE=` file); the coupled patches (e.g. cyclicAMI `AMI1`/`AMI2`) become the interface markers |

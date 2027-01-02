@@ -14,7 +14,7 @@ No OpenFOAM installation needed.
 What it does (snappyHexMesh meshes included):
   * hex / prism / pyramid / tet cells → native SU2 elements;
   * every other cell (polyhedra, hanging-node cells) → standard elements, without an added point where a known split
-    exists (transition patterns, polygonal prisms, tet wedges on walls), else pyramids + tets around one centre point;
+    exists (transition patterns, polygonal prisms, thin wall cells), else pyramids + tets around one centre point;
     polygon faces are triangulated once per face, so the SU2 mesh stays conformal (SU2 has no polyhedra and no hanging
     nodes);
   * OpenFOAM patches → SU2 markers (boundary faces written with SU2's winding);
@@ -1122,6 +1122,49 @@ def centre_point_orth(c):
     return float(su2_quality(np.vstack([_S["X"][pts], x]), N, np.array([t for t, _ in els]))["orth"][-1])
 
 
+def fan(v, p):
+    """Polygon v (point list) cut into triangles from its corner p, face order kept."""
+    k = v.index(p); v = v[k:] + v[:k]
+    return [(v[0], v[i], v[i + 1]) for i in range(1, len(v) - 1)]
+
+
+def pull_cell(c, may_cut):
+    """Split cell c from one of its OWN corners p, no added point ('pulling', as wedge_pyramid but for any cell shape): every
+    face piece not at p becomes a tet / pyramid with apex p, the faces at p are fanned from p. may_cut(face, triangles):
+    may that face be cut so? Returns the possible splits [(smallest SU2 sub-volume, {face: triangles}, elements)], best
+    first. Only strictly valid splits, and none whose smallest sub-volume is below that of the centre-point split."""
+    X, coff, cfid, foff, flab, fpieces = (_S[k] for k in ("X", "coff", "cfid", "foff", "flab", "fpieces"))
+    faces = {int(f): flab[foff[f]:foff[f + 1]].tolist() for f in cfid[coff[c]:coff[c + 1]]}
+
+    def smallest(P, els):
+        N = np.full((len(els), 8), -1, np.int64); T = np.array([t for t, _ in els])
+        for i, (_, e) in enumerate(els):
+            N[i, :len(e)] = e
+        return -np.inf if su2_flip_distorted(P, N, T)[0].any() else element_min_subvol(P, N, T).min()
+
+    (_, els, x, _), = _w_decompose([c])
+    Xc = np.vstack([X[sorted({p for v in faces.values() for p in v})], x])
+    lc = {p: i for i, p in enumerate(sorted({p for v in faces.values() for p in v}))}
+    centre = smallest(Xc, [(t, [lc.get(p, len(lc)) for p in e]) for t, e in els])
+    out = []
+    for p in lc:
+        req = {f: fan(v, p) for f, v in faces.items() if p in v and len(v) > 3}
+        if not all(may_cut(f, T) for f, T in req.items()):
+            continue
+        pcs, n_cancel = _cell_pieces(c, {**fpieces, **req})
+        els = [(VTK_TET if len(q) == 3 else VTK_PYR, tuple(q[::-1]) + (p,)) for q in pcs if p not in q]
+        if n_cancel or not els:
+            continue
+        m = smallest(Xc, [(t, [lc[a] for a in e]) for t, e in els])
+        if m > 0 and m >= centre:
+            out.append((m, req, els))
+    return sorted(out, key=lambda t: -t[0])
+
+
+def _w_centre_orth(cells):
+    return [(c, centre_point_orth(c)) for c in cells]
+
+
 def _w_decompose(cells):
     """Per cell: polygonal prism → triangular prisms, else centre-point split → (c, [(vtk, nodes)], apex xyz|None, info);
     the centre point is the placeholder APX."""
@@ -1472,10 +1515,71 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
         stage(f"tet wedges on walls → one pyramid, no added point: {len(wedge):,} (kept as centre split: {n_wedge_good:,} with a good "
               f"centre point, {n_wedge_rejected:,} without a valid pyramid)")
 
+    # other thin wall cells whose centre point would be poor → split from one of their own corners (see pull_cell). Cuts only
+    # wall faces (as above) and faces shared with a centre-point cell; that neighbour must keep a valid centre point, and
+    # one that is not poor must not become poor. Cells SU2 can use, patterns and polygonal prisms keep their faces.
+    pulled, n_pull_rejected = {}, 0
+    if patterns:
+        walls = [(st, n) for name, ptype, st, n in mesh["patches"] if ptype == "wall" and name not in keep_patches]
+        wall_f = {f for st, n in walls for f in range(st, st + n) if fsize[f] > 3}
+        big = [(f, tuple(sorted(flab[foff[f]:foff[f + 1]].tolist()))) for f in range(nint, len(fsize)) if fsize[f] > 3]
+        same = {}
+        for _, k in big:
+            same[k] = same.get(k, 0) + 1
+        wall_f -= {f for f, k in big if same[k] > 1}                 # two boundary faces on the same points: keep both
+        is_centre = lambda c: types[c] == 0 and not (c in pat_cells or c in prism_ok or c in wedge or c in pulled)
+        on_wall = {int(own[f]) for st, n in walls for f in range(st, st + n)}
+        cand = sorted(c for c in on_wall if is_centre(c) and c not in forced)
+        poor = [c for part in _pmap(_w_centre_orth, cand, nproc) for c, q in part if q < POOR_ORTH]
+        as_set = lambda T: frozenset(frozenset(t) for t in T)
+        keys = lambda T: {tuple(sorted(t)) for t in T}
+        other_cell = lambda f, c: int(nei[f] if own[f] == c else own[f])
+
+        for c in poor:
+            def may_cut(f, T):
+                if f in fixed:
+                    return fixed[f] == as_set(T)
+                if f < nint:
+                    if not is_centre(other_cell(f, c)):
+                        return False
+                elif f not in wall_f:
+                    return False
+                mine = keys(fpieces.get(f, ()))
+                return all(taken.get(k, 0) <= (k in mine) for k in keys(T))     # not held by another face
+            if centre_point_orth(c) >= POOR_ORTH:                    # a neighbour's cut can have improved it
+                continue
+            for _, req, els in pull_cell(c, may_cut):
+                new = {f: T for f, T in req.items() if f not in fixed}
+                nb = sorted({other_cell(f, c) for f in new if f < nint})
+                before = {b: centre_point_orth(b) for b in nb}
+                old = {f: fpieces.get(f) for f in new}
+                fpieces.update(new)
+                if all(_kernel_val(X, b, fpieces) > 0 and centre_point_orth(b) >= min(POOR_ORTH, before[b]) for b in nb):
+                    for f, T in new.items():
+                        for k in keys(old[f] or ()):
+                            taken[k] -= 1
+                        for k in keys(T):
+                            taken[k] = taken.get(k, 0) + 1
+                    for f in cfid[coff[c]:coff[c + 1]].tolist():     # this cell's faces may not change any more
+                        if f in fpieces:
+                            fixed[f] = as_set(fpieces[f])
+                    pulled[c] = (els, None)
+                    break
+                for f, T in old.items():
+                    if T is None:
+                        del fpieces[f]
+                    else:
+                        fpieces[f] = T
+            else:
+                n_pull_rejected += 1
+        stage(f"thin wall cells split from one of their corners, no added point: {len(pulled):,} of {len(poor):,} with a poor centre "
+              f"point ({n_pull_rejected:,} without a valid split)")
+
     # decompose: pattern cells (serial, cheap) + prism / centre-point cells (parallel). Added points are numbered in
     # cell order exactly as the serial version did.
     _S["fpieces"] = fpieces; _S["prism_ok"] = prism_ok; _S["pprism"] = pprism
-    rest = [int(c) for c in other if int(c) not in pat_cells and int(c) not in wedge]
+    own_split = {**wedge, **pulled}
+    rest = [int(c) for c in other if int(c) not in pat_cells and int(c) not in own_split]
     newX, extra = [], {VTK_TET: [], VTK_PYR: [], VTK_PRISM: [], VTK_HEX: []}
     src = {VTK_TET: [], VTK_PYR: [], VTK_PRISM: [], VTK_HEX: []}    # source cell of every decomposition element
     nX = len(X)
@@ -1584,7 +1688,7 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
             for t, e in els:
                 extra[t].append(tuple(a if p == CEN else p for p in e)); src[t].append(c)
             continue
-        els, x = wedge[c] if c in wedge else by_cell[c]
+        els, x = own_split[c] if c in own_split else by_cell[c]
         a = None
         if x is not None:
             a = nX + len(newX)
@@ -1644,6 +1748,7 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
                       "polygonal_prisms_invalid_split": int(n_pp_invalid),
                       "tet_wedges_to_pyramid": len(wedge), "tet_wedges_rejected": n_wedge_rejected,
                       "tet_wedges_good_centre": n_wedge_good,
+                      "thin_wall_cells_from_corner": len(pulled), "thin_wall_cells_rejected": n_pull_rejected,
                       "mixedoctree_pattern_cells": int(len(pat_cells)), "mixedoctree_fallback": pat_why, "mixedoctree_dropped_for_neighbour": int(n_pat_dropped), "min_subtet_volume": float(min_sub)}}
 
 

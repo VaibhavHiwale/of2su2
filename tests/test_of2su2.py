@@ -455,3 +455,28 @@ def test_tet_wedge_kept_when_centre_point_is_good(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "POOR_ORTH", seen[0] - 0.01)              # the same wedge, now counted as good
     st = P.convert_mesh(P.read_polymesh(MB / "tet_wedge"), nproc=1, log=lambda *a: None)["stats"]
     assert st["tet_wedges_to_pyramid"] == 0 and st["tet_wedges_good_centre"] == 1
+
+
+@pytest.mark.parametrize("name", ["thin_wall_hexlike", "thin_wall_pentagons"])
+def test_thin_wall_cell_split_from_its_own_corner(name, tmp_path):
+    """Thin wall cell with a poor centre point (motorBike: 2 triangles + 4 quads; 2 triangles + 1 quad + 2 pentagons): split
+    from one of its own corners, no added point, valid mesh, and not more poor points than the centre-point split."""
+    rep, part, o = _mb(name, tmp_path)
+    old = P.convert(MB / name, tmp_path / "old.su2", nproc=1, patterns=False, log=lambda *a: None)["parts"]["all"]
+    assert rep["thin_wall_cells_from_corner"] == 1
+    assert _volume_ok(part) and _volume_ok(old) and o["flip"] == 0
+    assert part["points"] < old["points"]
+    assert part["su2_quality"]["points_orth_lt_20"] <= old["su2_quality"]["points_orth_lt_20"]
+
+
+@pytest.mark.parametrize("name", ["thin_wall_hexlike", "thin_wall_pentagons"])
+def test_thin_wall_cell_keeps_faces_of_usable_neighbours(name):
+    """The corner split may not cut a quad of a neighbour SU2 can use as it is, and not the faces of a glued patch."""
+    mesh = P.read_polymesh(MB / name)
+    quiet = dict(nproc=1, log=lambda *a: None)
+    new, old = P.convert_mesh(mesh, **quiet), P.convert_mesh(P.read_polymesh(MB / name), patterns=False, **quiet)
+    for k in ("hex", "prism", "pyramid", "tet"):
+        assert new["stats"]["native"][k] == old["stats"]["native"][k]
+    assert new["stats"]["native_cells_split_for_neighbour"] == 0
+    glued = P.convert_mesh(P.read_polymesh(MB / name), keep_patches=tuple(p[0] for p in mesh["patches"]), **quiet)
+    assert glued["stats"]["thin_wall_cells_from_corner"] == 0
