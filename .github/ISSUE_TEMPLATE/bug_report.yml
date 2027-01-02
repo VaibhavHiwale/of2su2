@@ -1,0 +1,33 @@
+name: Problem with a conversion
+description: Invalid mesh, poor quality, a crash, or SU2 rejects the file
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected and what you got.
+    validations: {required: true}
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and summary
+      description: The command you ran and everything it printed.
+      render: text
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: of2su2 version
+      description: Output of `of2su2 --version`
+    validations: {required: true}
+  - type: input
+    id: solvers
+    attributes:
+      label: OpenFOAM and SU2 versions, and the mesher
+      placeholder: OpenFOAM v2606, SU2 v8.6.0, snappyHexMesh
+    validations: {required: true}
+  - type: textarea
+    id: mesh
+    attributes:
+      label: Mesh
+      description: If you can share it, attach the mesh or a small cut of it (CONTRIBUTING.md shows how to cut one).

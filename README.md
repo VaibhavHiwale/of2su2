@@ -60,11 +60,11 @@ NOT carried over: pointZone 'frozenPoints' (0 points): the SU2 mesh format has n
 |---|---|
 | `--opt-apex DEG` | move added centre points whose SU2 orthogonality is below DEG; never makes aspect ratio or volume ratio worse |
 | `--opt-vr RATIO` | move added centre points of cells next to points with SU2 sub-volume ratio above RATIO |
-| `--tri-interface` | triangulate zone-interface faces identically on both sides (for SU2 `WEIGHTED_AVERAGE`, see below) |
+| `--tri-interface` | triangulate zone-interface faces identically on both sides (for `WEIGHTED_AVERAGE` in SU2 v8.6.0 and older, see below) |
 | `--single-zone` | one SU2 zone even if the mesh has separated cellZones |
 | `--merge A B` | with `--single-zone`: glue this coupled patch pair (default: every cyclic/cyclicAMI pair whose points coincide is glued) |
 | `--no-merge` | keep coupled patches as separate markers |
-| `--no-patterns` | do not use the hanging-node transition patterns (centre-point split only) |
+| `--no-patterns` | do not use the hanging-node transition patterns or the tet-wedge split (centre-point split instead) |
 | `--nproc N` | worker processes (default: all CPUs; 1 = serial; the output does not depend on N) |
 | `--check MESH.su2` | score an existing .su2 file instead of converting (`--vtk flow.vtk`: compare with SU2's output) |
 | `--json` | print the full report |
@@ -76,7 +76,8 @@ NOT carried over: pointZone 'frozenPoints' (0 points): the SU2 mesh format has n
 | hex, prism, pyramid, tet cells | same elements |
 | hex with hanging nodes (2:1 refinement transitions) | mixed-element transition pattern (tets/pyramids/prisms/hexes, mostly no added point) when valid and not worse than the centre-point split |
 | polygonal prisms (wall layers over split faces) | triangular prisms, no added point |
-| other polyhedra, tet-wedges | pyramids + tets around one added centre point; polygon faces triangulated once → conformal |
+| tet-wedges on a wall (2 triangles + 2 quads) | where an added centre point would be poor in SU2 (below 20°): one pyramid, no added point; the wall quad becomes 2 triangles |
+| other polyhedra and tet-wedges | pyramids + tets around one added centre point; polygon faces triangulated once → conformal |
 | patches | markers (`MARKER_TAG=`), SU2 face winding |
 | cellZones separated in OpenFOAM (`createBaffles` + `mergeOrSplitBaffles -split`) | one SU2 zone per cellZone + `rest` (`NZONE=` file); the coupled patches (e.g. cyclicAMI `AMI1`/`AMI2`) become the interface markers |
 | cellZones with a conformal boundary (internal faceZone) | one SU2 zone; reported with the reason (of2su2 does not change the mesh topology) |
@@ -97,7 +98,8 @@ of2su2 . mesh.su2             # → 2 SU2 zones, interface markers AMI1/AMI2
 
 In the SU2 config use `MARKER_ZONE_INTERFACE= ( AMI1, AMI2 )` and `KIND_INTERPOLATION`. The interface nodes coincide, so
 `NEAREST_NEIGHBOR` is exact. SU2's conservative `WEIGHTED_AVERAGE` interpolation fails (NaN) on quadrilateral interface
-elements; `--tri-interface` triangulates every interface face identically on both sides and splits only the cells
+elements in SU2 v8.6.0 and older; SU2 develop (since January 2027) runs them, so the option is not needed there.
+`--tri-interface` triangulates every interface face identically on both sides and splits only the cells
 touching the interface (tets on the interface, pyramids elsewhere). It is the only option that changes cells SU2 could
 use as they are.
 
@@ -111,6 +113,18 @@ Prebuilt meshes; no OpenFOAM needed.
   two SU2 zones; SU2 solutions compared with the single-zone solution.
 
 ![OpenFOAM cells and the SU2 elements of2su2 writes for them](https://raw.githubusercontent.com/VaibhavHiwale/of2su2/main/examples/01_snappy_mesh/results/rotor_cut/gallery.png)
+
+## Tested versions
+
+| Software | Version | What was tested |
+|---|---|---|
+| SU2 | develop, commit `d648f65` (2 January 2027) | reads the motorBike mesh, its quality output equals of2su2's numbers; two-zone rotor of example 2 for 150 iterations with `NEAREST_NEIGHBOR` and with `WEIGHTED_AVERAGE`, with and without `--tri-interface` |
+| SU2 | v8.6.0 | reads the blade (one and two zones) and motorBike meshes; its quality output equals of2su2's numbers (one-zone meshes); two-zone rotor of example 2 with `NEAREST_NEIGHBOR` (20 iterations) and, with `--tri-interface`, `WEIGHTED_AVERAGE` (150 iterations) |
+| SU2 | v8.5.0 | same checks on earlier conversions, and a 13.7 M-cell rotor mesh |
+| OpenFOAM (ESI, openfoam.com) | v2606 | all test meshes and examples |
+
+Not tested yet: OpenFOAM v2612 (ESI) and OpenFOAM 14 (Foundation, openfoam.org). If you try one, please report the result
+([CONTRIBUTING.md](https://github.com/VaibhavHiwale/of2su2/blob/main/CONTRIBUTING.md)).
 
 ## Known limitations
 
@@ -136,8 +150,14 @@ pip install pytest && python3 -m pytest -q tests/
 |---|---|
 | `tests/test_of2su2.py` | regression tests (pattern table, validity, quality, zones, interfaces) |
 | `testcases/rotor_cut/` | 2,441 cells covering every unsupported cell shape of a 13.7 M-cell snappy rotor mesh (polyMesh included) |
+| `testcases/motorbike_cells/` | small cuts of the OpenFOAM motorBike mesh, one per difficult cell type (`extract.py` makes them) |
 | `testcases/blade_box/` | small snappyHexMesh blade case with refinement transitions, wall layers and an AMI pair (`Allrun` builds it; needs OpenFOAM) |
 | `su2/su2_mesh_quality.cfg` | SU2 config that writes SU2's own mesh-quality output, to compare with `--check --vtk` |
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/VaibhavHiwale/of2su2/blob/main/CONTRIBUTING.md): how to report a problem, run the
+tests, and what a change must keep. Changes per version: [CHANGELOG.md](https://github.com/VaibhavHiwale/of2su2/blob/main/CHANGELOG.md).
 
 ## Licence
 

@@ -1,0 +1,13 @@
+name: Feature request
+description: A mesh type, cell type or option of2su2 does not have
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need and why
+    validations: {required: true}
+  - type: textarea
+    id: prior
+    attributes:
+      label: Existing methods
+      description: Papers or tools that already do this, if you know any.
