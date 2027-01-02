@@ -9,6 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Tet-wedge cells on a wall (2 triangles + 2 quads) become one pyramid, without an added point, where the added point would be
   poor in SU2 (orthogonality below 20°). OpenFOAM motorBike tutorial mesh: 4,437 → 2,861 poor points, highest CV face aspect
   ratio 37,223 → 10,614. Switched off by `--no-patterns`.
+- Code-style check (ruff) on every push and pull request.
 - Report of what SU2's wall functions see at each wall point: direction and distance of the point SU2 uses.
 - Zero-thickness walls in the OpenFOAM mesh (two wall faces with the same points) are counted and reported.
 - Examples: snappyHexMesh blade mesh, two-zone rotor, OpenFOAM motorBike tutorial.

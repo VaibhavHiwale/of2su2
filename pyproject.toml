@@ -34,3 +34,6 @@ py-modules = ["of2su2"]
 
 [tool.setuptools.dynamic]
 version = { attr = "of2su2.__version__" }
+
+[tool.ruff.lint]
+select = ["E9", "F", "W"]            # syntax errors, unused or undefined names, whitespace
