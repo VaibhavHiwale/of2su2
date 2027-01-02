@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Added
+- Code of conduct (Contributor Covenant 1.4).
 - Tet-wedge cells on a wall (2 triangles + 2 quads) become one pyramid, without an added point, where the added point would be
   poor in SU2 (orthogonality below 20°). OpenFOAM motorBike tutorial mesh: 4,437 → 2,861 poor points, highest CV face aspect
   ratio 37,223 → 10,614. Switched off by `--no-patterns`.

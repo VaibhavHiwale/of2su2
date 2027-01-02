@@ -1,5 +1,7 @@
 <!-- One topic per pull request. See CONTRIBUTING.md. -->
 
+Closes #<!-- issue number -->
+
 ## Problem
 <!-- What is wrong or missing, and on which mesh. -->
 

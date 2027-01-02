@@ -79,7 +79,15 @@ Use a released OpenFOAM. For SU2, test on current `develop` if you can (it has f
 that v8.6.0 does not have) and give the commit; results on the latest release are also useful. The README lists the tested
 versions.
 
-## Pull requests
+## Issues and pull requests
+
+Every change starts with an issue, also the maintainer's own:
+
+1. Open an issue that says what is wrong or missing.
+2. Make the change on a branch.
+3. Open a pull request with "Closes #" and the issue number in its description. Merging it closes the issue.
 
 Keep each pull request to one topic and fill in the template: the problem, the change, its regression test, and the numbers
 before and after. Add a line to `CHANGELOG.md` under "Unreleased".
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
