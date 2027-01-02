@@ -33,6 +33,8 @@ The same tests run on GitHub for every push and pull request (Python 3.10 to 3.1
 4. **Cells SU2 can use stay as they are**, and meshes without the cells you changed give a byte-identical `.su2` file.
 5. **Nothing is dropped silently**: patches, zones and interfaces are carried over or listed in the summary.
 6. **The result does not depend on `--nproc`.**
+7. **The code-style check passes**: `pip install ruff==0.16.9`, then `ruff check .`. It looks for syntax errors, unused or
+   undefined names and stray whitespace.
 
 To compare before and after, convert the same mesh with both versions and score both files:
 

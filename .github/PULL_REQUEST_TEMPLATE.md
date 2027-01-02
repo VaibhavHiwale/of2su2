@@ -22,5 +22,6 @@
 
 ## Checks
 - [ ] all tests pass (`python3 -m pytest -q tests/`)
+- [ ] the code-style check passes (`ruff check .`)
 - [ ] meshes without the changed cells give a byte-identical `.su2` file
 - [ ] OpenFOAM and SU2 versions used:

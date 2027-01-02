@@ -7,8 +7,6 @@ mesh become the patch 'cut', original boundary faces keep their patch.
 import sys
 from pathlib import Path
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import of2su2 as P  # noqa: E402
@@ -34,7 +32,7 @@ def hdr(cls, obj, note=""):
 
 def write_cut(mesh, cells, out):
     foff, flab, own, nei = mesh["foff"], mesh["flab"], mesh["owner"], mesh["neighbour"]
-    nint, nf = len(nei), len(foff) - 1
+    nint = len(nei)
     nc, coff, cfid, _ = P.cell_faces(mesh)
     sel = set(cells)
     for c in cells:                                                  # + face neighbours
