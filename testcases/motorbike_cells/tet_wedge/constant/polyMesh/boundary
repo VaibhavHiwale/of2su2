@@ -1,0 +1,28 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class polyBoundaryMesh;
+    object boundary;
+}
+3
+(
+    motorBike_driversseat%28
+    {
+        type wall;
+        nFaces 3;
+        startFace 3;
+    }
+    motorBike_rider-body%69
+    {
+        type wall;
+        nFaces 1;
+        startFace 6;
+    }
+    cut
+    {
+        type patch;
+        nFaces 10;
+        startFace 7;
+    }
+)

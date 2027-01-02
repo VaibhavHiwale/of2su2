@@ -20,8 +20,8 @@ Summary on screen (excerpt, [full](results/of2su2_summary.txt)):
 
 ```text
   valid: YES (non-positive elements 0, unmatched faces 0, zero-thickness wall face pairs 2 (OpenFOAM mesh: 2; SU2 re-orients one face of each))
-  SU2 orthogonality min -8.7° (points < 20°: 4437, < 25°: 5640), CV face AR max 754347244862719, sub-volume ratio max 197614
-  SU2 orientation check (as SU2 v8.5.0 does it): flips 0, distorted 56; boundary quads flips 1, distorted 372; boundary triangles flips 1
+  SU2 orthogonality min -8.7° (points < 20°: 2861, < 25°: 4061), CV face AR max 10614, sub-volume ratio max 197614
+  SU2 orientation check (as SU2 v8.5.0 does it): flips 0, distorted 56; boundary quads flips 1, distorted 331; boundary triangles flips 1
 ```
 
 ## What changes
@@ -34,11 +34,12 @@ Left: OpenFOAM mesh, pink = cells SU2 cannot read. Right: SU2 mesh. Readable cel
 |---|---|---|
 | hexahedron with hanging nodes | 18,997 | pyramids, tetrahedra, prisms, hexahedra (transition patterns) |
 | prism with polygonal caps | 4,111 | prisms |
-| other polyhedron, tet-wedge | 14,805 | pyramids, tetrahedra around one added point |
+| tet-wedge on a wall | 1,598 | one pyramid |
+| other polyhedron, other tet-wedge | 13,207 | pyramids, tetrahedra around one added point |
 | hexahedron, prism at a sharp wall edge or next to a split cell | 12 | pyramids, tetrahedra around one added point |
 | hexahedron, prism, pyramid, tetrahedron | 315,905 | unchanged |
 
-Result: 619,212 elements, 15,958 added points. No element is inverted.
+Result: 614,418 elements, 14,360 added points. No element is inverted.
 
 ![zoom](results/zoom_tet_hanging_nodes.png)
 
@@ -47,7 +48,7 @@ of2su2 splits its faces so that this cell and its neighbours stay valid.
 
 ## SU2 reads it
 
-`su2/read_mesh.cfg` (1 iteration), SU2 v8.5.0 ([log excerpt](results/su2_read_mesh.txt)):
+`su2/read_mesh.cfg` (1 iteration), SU2 v8.6.0 ([log excerpt](results/su2_read_mesh.txt)):
 
 ```text
 There has been a re-orientation of 1 TRIANGLE surface elements.

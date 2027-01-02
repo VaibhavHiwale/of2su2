@@ -407,3 +407,48 @@ def test_wall_neighbour_report_counts(tmp_path):
     for k in ("off_normal_gt45", "distance_gt2x", "neighbour_on_wall", "normal_cancelled"):
         assert 0 <= t[k] <= t["vertices"]
     assert t["off_normal_gt45"] > 0
+
+
+def _volume_ok(part):
+    return (part["n_nonpositive"] == 0 and part["faces_once_not_on_marker_or_reverse"] == 0
+            and abs(part["sum_volume"] - part["boundary_volume"]) < 1e-12 * abs(part["boundary_volume"]))
+
+
+def test_tet_wedge_on_wall_becomes_one_pyramid(tmp_path):
+    """Thin tet wedge on a wall (motorBike): one pyramid, no added point; its wall quad is cut in 2 triangles and the
+    neighbours keep their quads. The centre-point split (patterns=False) gives a point below 20 deg there."""
+    rep, part, o = _mb("tet_wedge", tmp_path)
+    old = P.convert(MB / "tet_wedge", tmp_path / "old.su2", nproc=1, patterns=False, log=lambda *a: None)["parts"]["all"]
+    assert rep["tet_wedges_to_pyramid"] == 1 and rep["tet_wedges_rejected"] == 0
+    assert _volume_ok(part) and _volume_ok(old) and o["flip"] == 0
+    assert part["points"] == old["points"] - 1 and part["boundary_faces"] == old["boundary_faces"] + 1
+    assert part["su2_quality"]["points_orth_lt_20"] < old["su2_quality"]["points_orth_lt_20"]
+    assert part["su2_quality"]["vr_max"] <= old["su2_quality"]["vr_max"] * (1 + 1e-12)
+    # the aspect ratio is not asserted: on these 4 cells it rises slightly (107 -> 112), on the whole motorBike mesh it drops
+
+
+@pytest.mark.parametrize("how", ["not_a_wall", "merge"])
+def test_tet_wedge_quad_not_cut_on_other_patches(how, tmp_path):
+    """The boundary quad is cut only on a wall patch that is not glued to a partner: the partner keeps its quad."""
+    mesh = P.read_polymesh(MB / "tet_wedge")
+    keep = ()
+    if how == "not_a_wall":
+        mesh["patches"] = [(n, "cyclicAMI", st, k) for n, _t, st, k in mesh["patches"]]
+    else:
+        keep = tuple(p[0] for p in mesh["patches"])
+    res = P.convert_mesh(mesh, nproc=1, log=lambda *a: None, keep_patches=keep)
+    assert res["stats"]["tet_wedges_to_pyramid"] == 0
+    assert P.convert_mesh(P.read_polymesh(MB / "tet_wedge"), nproc=1, log=lambda *a: None)["stats"]["tet_wedges_to_pyramid"] == 1
+
+
+def test_tet_wedge_kept_when_centre_point_is_good(tmp_path, monkeypatch):
+    """A wedge becomes a pyramid only if its centre point would be below 20 deg; the predicted value is SU2's own."""
+    seen, real = [], P.centre_point_orth
+    monkeypatch.setattr(P, "centre_point_orth", lambda c: seen.append(real(c)) or seen[-1])
+    P.convert_mesh(P.read_polymesh(MB / "tet_wedge"), nproc=1, log=lambda *a: None)
+    old = P.convert_mesh(P.read_polymesh(MB / "tet_wedge"), nproc=1, patterns=False, log=lambda *a: None)
+    q = P.su2_quality(old["X"], old["nodes"], old["types"])["orth"]
+    assert len(seen) == 1 and seen[0] < 20 and np.abs(q - seen[0]).min() < 1e-6
+    monkeypatch.setattr(P, "POOR_ORTH", seen[0] - 0.01)              # the same wedge, now counted as good
+    st = P.convert_mesh(P.read_polymesh(MB / "tet_wedge"), nproc=1, log=lambda *a: None)["stats"]
+    assert st["tet_wedges_to_pyramid"] == 0 and st["tet_wedges_good_centre"] == 1

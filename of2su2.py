@@ -13,7 +13,8 @@ No OpenFOAM installation needed.
 
 What it does (snappyHexMesh meshes included):
   * hex / prism / pyramid / tet cells → native SU2 elements;
-  * every other cell (polyhedra, hanging-node cells, tet-wedges) → pyramids + tets around one added centre point;
+  * every other cell (polyhedra, hanging-node cells) → standard elements, without an added point where a known split
+    exists (transition patterns, polygonal prisms, tet wedges on walls), else pyramids + tets around one centre point;
     polygon faces are triangulated once per face, so the SU2 mesh stays conformal (SU2 has no polyhedra and no hanging
     nodes);
   * OpenFOAM patches → SU2 markers (boundary faces written with SU2's winding);
@@ -1061,6 +1062,66 @@ def _w_no_kernel(cells):
     return out
 
 
+def wedge_pyramid(c, free):
+    """Tet wedge (2 triangles + 2 quads on 5 points: snappy wall cells at sharp edges, OpenFOAM's tetWedge) → ONE pyramid,
+    no added point: base = one quad A (stays whole for the neighbour), apex = the corner not on A; the other quad B is cut
+    into 2 triangles along its diagonal through the apex. B must be free to cut: free(face). This is the 'pulling'
+    (least-vertex) split of a convex cell from one of its own corners (Handbook of Discrete and Computational Geometry,
+    ch. 16; for prisms / hexes Dompierre et al. 1999). A centre point in these thin cells is almost always poor.
+    Returns (B, its triangles in face order, pyramid nodes), None = not such a cell / no free quad, or 'rejected'."""
+    X, coff, cfid, csgn, foff, flab, fsize = (_S[k] for k in ("X", "coff", "cfid", "csgn", "foff", "flab", "fsize"))
+    js = range(coff[c], coff[c + 1])
+    if len(js) != 4 or sorted(fsize[cfid[coff[c]:coff[c + 1]]].tolist()) != [3, 3, 4, 4]:
+        return None
+    fv = {int(cfid[j]): flab[foff[cfid[j]]:foff[cfid[j] + 1]].tolist()[::int(csgn[j])] for j in js}   # outward
+    pts = sorted({p for v in fv.values() for p in v})
+    quads = [f for f, v in fv.items() if len(v) == 4]
+    if len(pts) != 5 or not any(free(f) for f in quads):
+        return None
+    best = None
+    for B in quads:
+        A = quads[0] if B == quads[1] else quads[1]
+        top = [p for p in pts if p not in fv[A]]
+        if not free(B) or len(top) != 1 or top[0] not in fv[B]:
+            continue
+        v = flab[foff[B]:foff[B + 1]].tolist(); k = v.index(top[0]); v = v[k:] + v[:k]
+        tris = [(v[0], v[1], v[2]), (v[0], v[2], v[3])]
+        a = fv[A]
+        sides = {frozenset((a[i], a[(i + 1) % 4], top[0])) for i in range(4)}
+        if sides != {frozenset(t) for t in tris} | {frozenset(w) for w in fv.values() if len(w) == 3}:
+            continue
+        pyr = tuple(a[::-1]) + (top[0],)                             # outward quad → inward base + apex
+        N = np.full((1, 8), -1, np.int64); N[0, :5] = pyr; T = np.array([VTK_PYR])
+        m = element_min_subvol(X, N, T).min()
+        if m > 0 and not su2_flip_distorted(X, N, T)[0].any() and (best is None or m > best[0]):
+            best = (m, B, tris, pyr)
+    if best is None:
+        return "rejected"
+    # same gate as the patterns: the smallest SU2 sub-volume must not be below that of the centre-point split
+    pcs, _ = _cell_pieces(c, {})
+    Xc = np.vstack([X[pts], X[pts].mean(0)]); lc = {p: i for i, p in enumerate(pts)}
+    N = np.full((len(pcs), 8), -1, np.int64)
+    for i, q in enumerate(pcs):
+        N[i, :len(q) + 1] = [lc[p] for p in q][::-1] + [5]
+    if best[0] < element_min_subvol(Xc, N, np.array([VTK_TET if len(q) == 3 else VTK_PYR for q in pcs])).min():
+        return "rejected"
+    return best[1:]
+
+
+POOR_ORTH = 20.0                                                     # SU2: orthogonality below 20 deg = poor
+
+
+def centre_point_orth(c):
+    """SU2 orthogonality [deg] the added centre point of cell c would get. The point lies inside the cell, so its dual
+    control volume is made of this cell's pieces only: the value is exact without the rest of the mesh."""
+    (_, els, x, _), = _w_decompose([c])
+    pts = sorted({p for _, e in els for p in e if p >= 0}); lc = {p: i for i, p in enumerate(pts)}
+    N = np.full((len(els), 8), -1, np.int64)
+    for i, (_, e) in enumerate(els):
+        N[i, :len(e)] = [lc.get(p, len(pts)) for p in e]
+    return float(su2_quality(np.vstack([_S["X"][pts], x]), N, np.array([t for t, _ in els]))["orth"][-1])
+
+
 def _w_decompose(cells):
     """Per cell: polygonal prism → triangular prisms, else centre-point split → (c, [(vtk, nodes)], apex xyz|None, info);
     the centre point is the placeholder APX."""
@@ -1170,7 +1231,8 @@ def triangulate_canonical(X, f):
     return tris, q
 
 
-def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface=False, log=print):
+def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface=False, log=print,
+                 keep_patches=()):
     t0 = time.time()
     X = mesh["points"]
     foff, flab = mesh["foff"], mesh["flab"]
@@ -1200,7 +1262,7 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
     stage(f"polygon faces triangulated: {len(poly_faces):,}")
     iface, forced = np.zeros(0, np.int64), set()
     if tri_interface:
-        # --tri-interface: SU2's WEIGHTED_AVERAGE (CSlidingMesh) needs triangular interface elements (it gives NaN
+        # --tri-interface: SU2's WEIGHTED_AVERAGE (CSlidingMesh) needs triangular interface elements up to v8.6.0 (NaN
         # on quad interfaces). Every interface quad/polygon → canonical triangles (identical on both sides); each cell
         # touching such a face is split by the centre point (SMESH generic split, SMESH_MeshEditor.cxx:2330-2428):
         # triangles → tets, its other quads → pyramids, so the neighbours keep their quads.
@@ -1374,10 +1436,46 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
     _S["fpieces"] = fpieces
     stage(f"wall polygons re-fanned (no triangle shared with another wall face): {n_refan}, left {n_zero_thick_left}")
 
+    # tet wedges on a wall → one pyramid, no added point; the wall quad is cut in 2 (see wedge_pyramid). Only 'wall'
+    # patches (a coupled patch must keep the faces of its partner) and not a patch the user glues (--merge).
+    # Only where the centre point would be poor in SU2: elsewhere the pyramid removes no poor point and can make the cell's
+    # own corners worse.
+    wedge, n_wedge_rejected, n_wedge_good = {}, 0, 0
+    _S["fpieces"] = fpieces; _S["prism_ok"] = prism_ok; _S["pprism"] = pprism
+    if patterns:
+        wall_q, wall_cells = set(), set()
+        for name, ptype, st, n in mesh["patches"]:
+            if ptype == "wall" and name not in keep_patches:
+                q4 = st + np.flatnonzero(fsize[st:st + n] == 4)
+                wall_q |= set(q4.tolist()); wall_cells |= set(own[q4].tolist())
+        bq = np.flatnonzero(fsize[nint:] == 4) + nint                # two boundary quads on the same points: keep both
+        Q = np.sort(flab[foff[bq][:, None] + np.arange(4)], 1)
+        _, inv, cn = np.unique(Q, axis=0, return_inverse=True, return_counts=True)
+        wall_q -= set(bq[cn[inv.ravel()] > 1].tolist())
+        for c in other[np.isin(other, np.fromiter(wall_cells, np.int64, len(wall_cells)))].tolist():
+            if c in pat_cells or c in prism_ok or c in forced:
+                continue
+            w = wedge_pyramid(c, lambda f: f in wall_q and f not in fpieces)
+            if w is None:
+                continue
+            if w == "rejected" or any(taken.get(tuple(sorted(t)), 0) for t in w[1]):   # held by another face
+                n_wedge_rejected += 1
+                continue
+            if centre_point_orth(c) >= POOR_ORTH:
+                n_wedge_good += 1
+                continue
+            B, tris, pyr = w
+            for t in tris:
+                taken[tuple(sorted(t))] = 1
+            fpieces[B] = tris; fixed[B] = frozenset(frozenset(t) for t in tris)
+            wedge[c] = ([(VTK_PYR, pyr)], None)
+        stage(f"tet wedges on walls → one pyramid, no added point: {len(wedge):,} (kept as centre split: {n_wedge_good:,} with a good "
+              f"centre point, {n_wedge_rejected:,} without a valid pyramid)")
+
     # decompose: pattern cells (serial, cheap) + prism / centre-point cells (parallel). Added points are numbered in
     # cell order exactly as the serial version did.
     _S["fpieces"] = fpieces; _S["prism_ok"] = prism_ok; _S["pprism"] = pprism
-    rest = [int(c) for c in other if int(c) not in pat_cells]
+    rest = [int(c) for c in other if int(c) not in pat_cells and int(c) not in wedge]
     newX, extra = [], {VTK_TET: [], VTK_PYR: [], VTK_PRISM: [], VTK_HEX: []}
     src = {VTK_TET: [], VTK_PYR: [], VTK_PRISM: [], VTK_HEX: []}    # source cell of every decomposition element
     nX = len(X)
@@ -1486,7 +1584,7 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
             for t, e in els:
                 extra[t].append(tuple(a if p == CEN else p for p in e)); src[t].append(c)
             continue
-        els, x = by_cell[c]
+        els, x = wedge[c] if c in wedge else by_cell[c]
         a = None
         if x is not None:
             a = nX + len(newX)
@@ -1544,6 +1642,8 @@ def convert_mesh(mesh, apex="centroid", patterns=True, nproc=None, tri_interface
                       "centre_cells_su2_flip": int(cnt["su2_flip_cells"]),
                       "polygonal_prisms_split": int(n_pp_split), "polygonal_prism_column_conflicts": int(len(pp_conflict)),
                       "polygonal_prisms_invalid_split": int(n_pp_invalid),
+                      "tet_wedges_to_pyramid": len(wedge), "tet_wedges_rejected": n_wedge_rejected,
+                      "tet_wedges_good_centre": n_wedge_good,
                       "mixedoctree_pattern_cells": int(len(pat_cells)), "mixedoctree_fallback": pat_why, "mixedoctree_dropped_for_neighbour": int(n_pat_dropped), "min_subtet_volume": float(min_sub)}}
 
 
@@ -2481,7 +2581,8 @@ def convert(case, out, single_zone=False, merge=None, apex="centroid", opt_apex=
     mesh = read_polymesh(case)
     log(f"read {mesh['dir']}: {len(mesh['points']):,} points, {len(mesh['foff']) - 1:,} faces, "
         f"{len(mesh['patches'])} patches, cellZones {list(mesh['zones'])}  ({time.time() - t0:.1f} s)")
-    res = convert_mesh(mesh, apex=apex, patterns=patterns, nproc=nproc, tri_interface=tri_interface, log=log)
+    res = convert_mesh(mesh, apex=apex, patterns=patterns, nproc=nproc, tri_interface=tri_interface, log=log,
+                       keep_patches=tuple(merge or ()))
     out = Path(out)
     report = {"case": str(case), "su2": str(out), **res["stats"], "parts": {}}
     n_conf = conformal_zone_faces(mesh)
@@ -2739,7 +2840,7 @@ def main(argv=None):
                     "(centre-point split for every hanging-node hex; for comparison)")
     ap.add_argument("--tri-interface", action="store_true",
                     help="split zone-interface quads/polygons into triangles (identical on both sides) and the cells "
-                         "touching them by a centre point, so SU2 KIND_INTERPOLATION= WEIGHTED_AVERAGE works "
+                         "touching them by a centre point, so SU2 (v8.6.0 and older) KIND_INTERPOLATION= WEIGHTED_AVERAGE works "
                          "(it fails on quad interfaces); changes only the cells at the interface")
     ap.add_argument("--nproc", type=int, default=None, help="worker processes (default: all CPUs; 1 = serial)")
     ap.add_argument("--json", action="store_true", help="print the full report instead of the summary")
